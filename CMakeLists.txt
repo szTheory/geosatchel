@@ -1,0 +1,53 @@
+cmake_minimum_required(VERSION 3.20)
+project(geosatchel VERSION 0.1.0 LANGUAGES C)
+
+include(CTest)
+include(GNUInstallDirs)
+option(GS_TEST_VBLANK_MUTATION "Deliberately delay vblank by one tick" OFF)
+option(GS_BUILD_LIBFUTURO "Build the pinned diagnostic libfuturo SDK" OFF)
+
+function(gs_c_target target)
+    set_target_properties(${target} PROPERTIES
+        C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+endfunction()
+
+add_library(geosatchel-objects OBJECT src/machine.c src/tlcs900h.c src/k2ge.c src/sound.c src/flash.c)
+target_include_directories(geosatchel-objects PRIVATE include)
+set_target_properties(geosatchel-objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+gs_c_target(geosatchel-objects)
+add_library(geosatchel STATIC $<TARGET_OBJECTS:geosatchel-objects>)
+target_include_directories(geosatchel PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+if(GS_TEST_VBLANK_MUTATION)
+    target_compile_definitions(geosatchel-objects PRIVATE GS_VBLANK_TICK_OFFSET=1)
+endif()
+
+add_executable(geosatchel-diagnostic tools/diagnostic.c)
+target_include_directories(geosatchel-diagnostic PRIVATE sdk/consumer)
+target_link_libraries(geosatchel-diagnostic PRIVATE geosatchel)
+gs_c_target(geosatchel-diagnostic)
+
+if(BUILD_TESTING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+    set(diag_cart "${fixture_dir}/color-diagnostic.ngc")
+    set(flash_cart "${fixture_dir}/flash-witness.ngc")
+    add_custom_command(OUTPUT "${diag_cart}" "${flash_cart}"
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-fixtures.py" "${fixture_dir}"
+        DEPENDS tests/make-fixtures.py VERBATIM)
+    add_custom_target(gs-fixtures ALL DEPENDS "${diag_cart}" "${flash_cart}")
+    add_executable(gs-native-test tests/native.c)
+    target_include_directories(gs-native-test PRIVATE src sdk/consumer)
+    target_link_libraries(gs-native-test PRIVATE geosatchel)
+    gs_c_target(gs-native-test)
+    add_dependencies(gs-native-test gs-fixtures)
+    add_test(NAME native COMMAND gs-native-test "${diag_cart}" "${flash_cart}")
+    add_test(NAME diagnostic COMMAND geosatchel-diagnostic "${diag_cart}")
+    set_tests_properties(diagnostic PROPERTIES PASS_REGULAR_EXPRESSION "frame=3 ticks=307455 overlap=#00ff00")
+endif()
+
+if(GS_BUILD_LIBFUTURO)
+    add_subdirectory(sdk)
+endif()

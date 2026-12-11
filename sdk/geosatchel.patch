@@ -1,0 +1,163 @@
+--- a/src/synthetic.c
++++ b/src/synthetic.c
+@@ -1,6 +1,7 @@
+ #include <libfuturo/libfuturo.h>
+
+ #include "libfuturo_internal.h"
++#include "profile.h"
+
+ #include <stdlib.h>
+ #include <string.h>
+@@ -42,6 +43,7 @@
+
+ typedef enum lf_owner_kind {
+   LF_OWNER_SYNTHETIC = 1,
++  LF_OWNER_GEOSATCHEL = 5,
+ #if !defined(LF_WEB_BUILD)
+   LF_OWNER_NESTURBATOR = 2,
+ #endif
+@@ -55,6 +57,7 @@
+   uint32_t accumulator;
+   uint32_t pending_buttons;
+   uint8_t *media;
++  lf_geosatchel_state *geosatchel;
+   uint64_t media_generation;
+   int synthetic_content_loaded;
+   int synthetic_positive_advance_started;
+@@ -78,6 +81,10 @@
+ static void default_deallocate(void *context, void *allocation) {
+   (void)context;
+   free(allocation);
++}
++
++static int is_geosatchel_profile(const char *profile_id) {
++  return profile_id != NULL && strcmp(profile_id, LF_GEOSATCHEL_PROFILE) == 0;
+ }
+
+ static int is_synthetic_profile(const char *profile_id) {
+@@ -202,6 +209,10 @@
+ }
+
+ static void release_instance_payload(lf_instance *instance) {
++  if (instance->owner_kind == LF_OWNER_GEOSATCHEL) {
++    lf_geosatchel_destroy(instance->geosatchel);
++    return;
++  }
+   if (instance->owner_kind == LF_OWNER_SYNTHETIC) {
+     if (instance->media != NULL) {
+       instance->deallocate(instance->allocator_context, instance->media);
+@@ -314,6 +325,9 @@
+     return LF_INVALID_ARGUMENT;
+   }
+   *out = (lf_profile){.struct_size = sizeof(*out)};
++  if (is_geosatchel_profile(profile_id)) {
++    return lf_geosatchel_profile(configuration_id, out);
++  }
+   if (is_synthetic_profile(profile_id)) {
+     if (configuration_id != NULL) {
+       return LF_UNSUPPORTED;
+@@ -352,6 +366,27 @@
+     return LF_INVALID_ARGUMENT;
+   }
+   *supported = 0U;
++  if (is_geosatchel_profile(profile_id)) {
++    lf_profile profile = {.struct_size = sizeof(profile)};
++    const lf_status status = lf_geosatchel_profile(configuration_id, &profile);
++    if (status != LF_OK) {
++      return status;
++    }
++    switch (capability) {
++      case LF_CAP_LOGICAL_INPUT:
++      case LF_CAP_BOUNDED_EXECUTION:
++      case LF_CAP_SOFTWARE_VIDEO:
++      case LF_CAP_AUDIO:
++        *supported = 1U;
++        return LF_OK;
++      case LF_CAP_IN_MEMORY_MEDIA_COPY:
++      case LF_CAP_SNAPSHOT:
++      case LF_CAP_HARDWARE_VIDEO:
++      case LF_CAP_CONCURRENT_USE:
++        return LF_UNSUPPORTED;
++    }
++    return LF_INVALID_ARGUMENT;
++  }
+   if (!is_synthetic_profile(profile_id) && !is_nesturbator_profile(profile_id) &&
+       !is_muhtari_profile(profile_id) && !is_gabbaboy_profile(profile_id)) {
+     return LF_INVALID_ARGUMENT;
+@@ -472,7 +507,7 @@
+     return LF_INVALID_ARGUMENT;
+   }
+   *out = NULL;
+-  if (!is_synthetic_profile(profile_id) && !is_nesturbator_profile(profile_id) &&
++  if (!is_geosatchel_profile(profile_id) && !is_synthetic_profile(profile_id) && !is_nesturbator_profile(profile_id) &&
+       !is_muhtari_profile(profile_id) && !is_gabbaboy_profile(profile_id)) {
+     return LF_INVALID_ARGUMENT;
+   }
+@@ -496,6 +531,17 @@
+   instance->allocate = allocate;
+   instance->deallocate = deallocate;
+   instance->allocator_context = allocator_context;
++  if (is_geosatchel_profile(profile_id)) {
++    const lf_status status = lf_geosatchel_create(
++        allocate, deallocate, allocator_context, &instance->geosatchel);
++    if (status != LF_OK) {
++      deallocate(allocator_context, instance);
++      return status;
++    }
++    instance->owner_kind = LF_OWNER_GEOSATCHEL;
++    *out = instance;
++    return LF_OK;
++  }
+   if (is_synthetic_profile(profile_id)) {
+     instance->owner_kind = LF_OWNER_SYNTHETIC;
+     instance->media = allocate(allocator_context, LF_SYNTHETIC_MEDIA_EXTENT);
+@@ -586,6 +632,9 @@
+   if (instance == NULL || input == NULL) {
+     return LF_INVALID_ARGUMENT;
+   }
++  if (instance->owner_kind == LF_OWNER_GEOSATCHEL) {
++    return lf_geosatchel_input(instance->geosatchel, input);
++  }
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_set_input(instance->nesturbator, input);
+@@ -617,6 +666,9 @@
+   if (instance == NULL) {
+     *out = (lf_load_result){.struct_size = sizeof(*out)};
+     return LF_INVALID_ARGUMENT;
++  }
++  if (instance->owner_kind == LF_OWNER_GEOSATCHEL) {
++    return lf_geosatchel_load(instance->geosatchel, request, out);
+   }
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+@@ -674,6 +726,9 @@
+   if (out == NULL || out->struct_size != sizeof(*out)) {
+     return LF_INVALID_ARGUMENT;
+   }
++  if (instance != NULL && instance->owner_kind == LF_OWNER_GEOSATCHEL) {
++    return lf_geosatchel_run(instance->geosatchel, request, out);
++  }
+ #if !defined(LF_WEB_BUILD)
+   if (instance != NULL && instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_advance(instance->nesturbator, request, out);
+@@ -709,6 +764,9 @@
+   if (out == NULL || out->struct_size != sizeof(*out) || instance == NULL ||
+       destination == NULL) {
+     return LF_INVALID_ARGUMENT;
++  }
++  if (instance->owner_kind == LF_OWNER_GEOSATCHEL) {
++    return LF_UNSUPPORTED;
+   }
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+@@ -747,6 +805,9 @@
+       source == NULL || extent_bytes == 0U) {
+     return LF_INVALID_ARGUMENT;
+   }
++  if (instance->owner_kind == LF_OWNER_GEOSATCHEL) {
++    return LF_UNSUPPORTED;
++  }
+ #if !defined(LF_WEB_BUILD)
+   if (instance->owner_kind == LF_OWNER_NESTURBATOR) {
+     return lf_nesturbator_import_media(instance->nesturbator, identity,

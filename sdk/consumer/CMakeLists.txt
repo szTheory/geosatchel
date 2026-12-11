@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.20)
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+    project(geosatchel-sdk-consumer LANGUAGES C)
+    if(NOT DEFINED SDK_PREFIX)
+        message(FATAL_ERROR "Set SDK_PREFIX to the relocated diagnostic SDK")
+    endif()
+    find_package(libfuturo CONFIG REQUIRED PATHS "${SDK_PREFIX}" NO_DEFAULT_PATH)
+endif()
+add_executable(gs-sdk-consumer main.c)
+set_target_properties(gs-sdk-consumer PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+target_link_libraries(gs-sdk-consumer PRIVATE libfuturo::libfuturo)
