@@ -16,7 +16,7 @@ endfunction()
 
 add_library(geosatchel-objects OBJECT src/machine.c src/tlcs900h.c src/k2ge.c src/sound.c src/flash.c)
 target_include_directories(geosatchel-objects PRIVATE include)
-set_target_properties(geosatchel-objects PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_target_properties(geosatchel-objects PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 gs_c_target(geosatchel-objects)
 add_library(geosatchel STATIC $<TARGET_OBJECTS:geosatchel-objects>)
 target_include_directories(geosatchel PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
@@ -50,4 +50,9 @@ endif()
 
 if(GS_BUILD_LIBFUTURO)
     add_subdirectory(sdk)
+endif()
+
+option(GS_BUILD_LIBRETRO "Build the shared libretro core" OFF)
+if(GS_BUILD_LIBRETRO)
+    add_subdirectory(adapters/libretro)
 endif()

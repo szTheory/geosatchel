@@ -52,3 +52,11 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
 - Load accepts a single authored cartridge span. A separate stock BIOS
   requires a future contract. Media import, export and snapshots are
   unavailable on this profile.
+
+## libretro diagnostic
+
+Configure with `-DGS_BUILD_LIBRETRO=ON` to build the shared core. It
+negotiates XRGB8888 video, uses the machine's frame and audio rates, and
+maps Option to RetroPad Select. The harness exercises the authored
+cartridge through the shared ABI. Stock firmware and retail cartridges
+still require their own boot qualification.

@@ -6,7 +6,7 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/geosatchel-check.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM
 
-cmake -S "$root" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBFUTURO=ON
+cmake -S "$root" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBFUTURO=ON -DGS_BUILD_LIBRETRO=ON
 cmake --build "$work/build" --parallel
 ctest --test-dir "$work/build" --output-on-failure
 

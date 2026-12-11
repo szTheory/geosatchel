@@ -1,0 +1,162 @@
+#include "geosatchel.h"
+
+#include <libretro.h>
+
+static retro_environment_t environment;
+static retro_video_refresh_t video;
+static retro_audio_sample_t audio;
+static retro_audio_sample_batch_t audio_batch;
+static retro_input_poll_t input_poll;
+static retro_input_state_t input_state;
+static gs_machine *machine;
+static bool joypad = true;
+
+static const struct {
+    unsigned id;
+    uint32_t button;
+    const char *description;
+} controls[] = {
+    {RETRO_DEVICE_ID_JOYPAD_UP, GS_UP, "Up"},
+    {RETRO_DEVICE_ID_JOYPAD_DOWN, GS_DOWN, "Down"},
+    {RETRO_DEVICE_ID_JOYPAD_LEFT, GS_LEFT, "Left"},
+    {RETRO_DEVICE_ID_JOYPAD_RIGHT, GS_RIGHT, "Right"},
+    {RETRO_DEVICE_ID_JOYPAD_A, GS_A, "A"},
+    {RETRO_DEVICE_ID_JOYPAD_B, GS_B, "B"},
+    {RETRO_DEVICE_ID_JOYPAD_SELECT, GS_OPTION, "Option"}
+};
+
+void retro_set_environment(retro_environment_t cb) { environment = cb; }
+void retro_set_video_refresh(retro_video_refresh_t cb) { video = cb; }
+void retro_set_audio_sample(retro_audio_sample_t cb) { audio = cb; }
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch = cb; }
+void retro_set_input_poll(retro_input_poll_t cb) { input_poll = cb; }
+void retro_set_input_state(retro_input_state_t cb) { input_state = cb; }
+
+unsigned retro_api_version(void)
+{
+    return RETRO_API_VERSION;
+}
+
+void retro_init(void)
+{
+    joypad = true;
+}
+
+void retro_deinit(void)
+{
+    retro_unload_game();
+}
+
+void retro_get_system_info(struct retro_system_info *info)
+{
+    *info = (struct retro_system_info){
+        .library_name = "geosatchel",
+        .library_version = "0.1.0-dev",
+        .valid_extensions = "ngc"
+    };
+}
+
+void retro_get_system_av_info(struct retro_system_av_info *info)
+{
+    *info = (struct retro_system_av_info){
+        .geometry = {GS_WIDTH, GS_HEIGHT, GS_WIDTH, GS_HEIGHT, (float)GS_WIDTH / GS_HEIGHT},
+        .timing = {(double)GS_CLOCK / GS_FRAME_TICKS, GS_AUDIO_RATE}
+    };
+}
+
+void retro_set_controller_port_device(unsigned port, unsigned device)
+{
+    if (port == 0)
+        joypad = device == RETRO_DEVICE_JOYPAD;
+}
+
+bool retro_load_game(const struct retro_game_info *game)
+{
+    if (!game || !game->data || !environment)
+        return false;
+    gs_machine *candidate = gs_create();
+    if (!candidate)
+        return false;
+    enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+    if (gs_load_diagnostic(candidate, game->data, game->size) != GS_OK ||
+        !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
+        gs_destroy(candidate);
+        return false;
+    }
+    static struct retro_input_descriptor descriptions[sizeof(controls) / sizeof(controls[0]) + 1];
+    for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); ++i)
+        descriptions[i] = (struct retro_input_descriptor){
+            0, RETRO_DEVICE_JOYPAD, 0, controls[i].id, controls[i].description
+        };
+    environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, descriptions);
+    gs_destroy(machine);
+    machine = candidate;
+    return true;
+}
+
+void retro_unload_game(void)
+{
+    gs_destroy(machine);
+    machine = NULL;
+}
+
+void retro_reset(void)
+{
+    if (machine)
+        gs_reset(machine);
+}
+
+void retro_run(void)
+{
+    if (!machine)
+        return;
+    uint32_t buttons = 0;
+    if (input_poll)
+        input_poll();
+    if (joypad && input_state) {
+        for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); ++i) {
+            if (input_state(0, RETRO_DEVICE_JOYPAD, 0, controls[i].id))
+                buttons |= controls[i].button;
+        }
+    }
+    gs_frame frame;
+    if (gs_run_frame(machine, buttons, &frame) != GS_OK) {
+        if (video)
+            video(NULL, GS_WIDTH, GS_HEIGHT, GS_WIDTH * sizeof(uint32_t));
+        return;
+    }
+    if (video) {
+        static uint32_t pixels[GS_WIDTH * GS_HEIGHT];
+        for (size_t i = 0; i < sizeof(pixels) / sizeof(pixels[0]); ++i) {
+            const uint8_t *rgb = frame.rgb24 + 3 * i;
+            pixels[i] = (uint32_t)rgb[0] << 16 | (uint32_t)rgb[1] << 8 | rgb[2];
+        }
+        video(pixels, GS_WIDTH, GS_HEIGHT, GS_WIDTH * sizeof(*pixels));
+    }
+    if (audio_batch)
+        audio_batch(frame.stereo, frame.audio_frames);
+    else if (audio)
+        for (size_t i = 0; i < frame.audio_frames; ++i)
+            audio(frame.stereo[2 * i], frame.stereo[2 * i + 1]);
+}
+
+unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
+size_t retro_serialize_size(void) { return 0; }
+bool retro_serialize(void *data, size_t len) { (void)data; (void)len; return false; }
+bool retro_unserialize(const void *data, size_t len) { (void)data; (void)len; return false; }
+void retro_cheat_reset(void) {}
+void retro_cheat_set(unsigned index, bool enabled, const char *code)
+{
+    (void)index;
+    (void)enabled;
+    (void)code;
+}
+bool retro_load_game_special(unsigned type, const struct retro_game_info *info, size_t count)
+{
+    (void)type;
+    (void)info;
+    (void)count;
+    return false;
+}
+void *retro_get_memory_data(unsigned id) { (void)id; return NULL; }
+size_t retro_get_memory_size(unsigned id) { (void)id; return 0; }

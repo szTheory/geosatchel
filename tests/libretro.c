@@ -1,0 +1,163 @@
+#include <libretro.h>
+#include "read-cart.h"
+
+#include <string.h>
+
+#define CHECK(expr) do { if (!(expr)) { \
+    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); exit(1); \
+} } while (0)
+
+enum { WIDTH = 160, HEIGHT = 152, CART_SIZE = 512 * 1024 };
+static unsigned inputs, video_calls, audio_calls, polls, reads, format_calls;
+static size_t audio_frames;
+static bool allow_format = true, audible;
+static uint32_t overlap;
+
+static bool frontend(unsigned command, void *data)
+{
+    if (command == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
+        CHECK(*(enum retro_pixel_format *)data == RETRO_PIXEL_FORMAT_XRGB8888);
+        ++format_calls;
+        return allow_format;
+    }
+    if (command == RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS) {
+        const struct retro_input_descriptor *input = data;
+        unsigned descriptors = 0;
+        while (input->description) {
+            CHECK(input->port == 0 && input->device == RETRO_DEVICE_JOYPAD);
+            CHECK(input->index == 0);
+            ++descriptors;
+            ++input;
+            CHECK(descriptors <= 7);
+        }
+        CHECK(descriptors == 7);
+        return true;
+    }
+    return false;
+}
+
+static void draw(const void *data, unsigned width, unsigned height, size_t pitch)
+{
+    CHECK(data && width == WIDTH && height == HEIGHT && pitch == WIDTH * sizeof(uint32_t));
+    const uint32_t *pixels = data;
+    overlap = pixels[32 * WIDTH + 32];
+    CHECK(pixels[32 * WIDTH + 48] == UINT32_C(0x0000ff));
+    ++video_calls;
+}
+
+static void sample(int16_t left, int16_t right)
+{
+    audible |= left != 0 || right != 0;
+    ++audio_frames;
+}
+
+static size_t batch(const int16_t *data, size_t frames)
+{
+    CHECK(data && (frames == 800 || frames == 801));
+    for (size_t i = 0; i < frames; ++i)
+        sample(data[i * 2], data[i * 2 + 1]);
+    ++audio_calls;
+    return frames;
+}
+
+static void poll(void)
+{
+    ++polls;
+}
+
+static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id)
+{
+    CHECK(polls > video_calls && device == RETRO_DEVICE_JOYPAD && index == 0 && port == 0);
+    CHECK(id < 16);
+    reads |= 1u << id;
+    return (inputs & (1u << id)) != 0;
+}
+
+static void frame(uint32_t expected_color, size_t expected_audio)
+{
+    unsigned old_video_calls = video_calls;
+    size_t old_audio_frames = audio_frames;
+    unsigned old_polls = polls;
+    retro_run();
+    CHECK(video_calls == old_video_calls + 1 && polls == old_polls + 1);
+    CHECK(overlap == expected_color && audio_frames == old_audio_frames + expected_audio);
+}
+
+int main(int argc, char **argv)
+{
+    CHECK(argc == 2);
+    size_t size = 0;
+    unsigned char *cart = read_cart(argv[1], CART_SIZE + 1, &size);
+    CHECK(cart && size == CART_SIZE);
+    CHECK(retro_api_version() == 1);
+    retro_set_environment(frontend);
+    retro_set_video_refresh(draw);
+    retro_set_audio_sample(sample);
+    retro_set_audio_sample_batch(batch);
+    retro_set_input_poll(poll);
+    retro_set_input_state(input);
+    retro_init();
+
+    struct retro_system_info system;
+    retro_get_system_info(&system);
+    CHECK(strcmp(system.library_name, "geosatchel") == 0 && !system.need_fullpath);
+    struct retro_system_av_info av;
+    retro_get_system_av_info(&av);
+    CHECK(av.geometry.base_width == WIDTH && av.geometry.base_height == HEIGHT);
+    CHECK(av.timing.fps == 6144000.0 / 102485 && av.timing.sample_rate == 48000.0);
+    struct retro_game_info game = {.data = cart, .size = size};
+    struct retro_game_info short_game = {.data = cart, .size = size - 1};
+    CHECK(!retro_load_game(&short_game) && !format_calls);
+    CHECK(retro_load_game(&game) && format_calls == 1);
+    frame(0xff0000, 800);
+    CHECK(audible && audio_calls == 1);
+    CHECK(!retro_load_game(&short_game) && format_calls == 1);
+    allow_format = false;
+    CHECK(!retro_load_game(&game) && format_calls == 2);
+    allow_format = true;
+    inputs = 1u << RETRO_DEVICE_ID_JOYPAD_A;
+    frame(0xff0000, 801);
+    frame(0x00ff00, 800);
+    retro_reset();
+    frame(0xff0000, 800);
+    retro_unload_game();
+    unsigned previous_frame = video_calls;
+    retro_run();
+    CHECK(video_calls == previous_frame);
+
+    /* Vary the authored IRQ’s AND immediate to observe each target guest bit. */
+    static const unsigned ids[] = {
+        RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
+        RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT,
+        RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_SELECT
+    };
+    static const unsigned char irq_head[] = {0xc1, 0xb0, 0, 0x21, 0xc9, 0xcc, 0x10};
+    CHECK(memcmp(cart + 0x200, irq_head, sizeof(irq_head)) == 0);
+    for (unsigned bit = 0; bit < sizeof(ids) / sizeof(ids[0]); ++bit) {
+        cart[0x206] = (unsigned char)(1u << bit);
+        inputs = 1u << ids[bit];
+        if (bit == 0 || bit == 3)
+            inputs = (1u << RETRO_DEVICE_ID_JOYPAD_UP) | (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT);
+        CHECK(retro_load_game(&game));
+        reads = 0;
+        frame(0xff0000, 800);
+        frame(0x00ff00, 801);
+        CHECK(reads & (1u << ids[bit]));
+        retro_unload_game();
+    }
+    cart[0x206] = 0x10;
+    inputs = 1u << RETRO_DEVICE_ID_JOYPAD_A;
+    CHECK(retro_load_game(&game));
+    retro_set_controller_port_device(0, RETRO_DEVICE_NONE);
+    retro_set_controller_port_device(1, RETRO_DEVICE_JOYPAD);
+    retro_set_audio_sample_batch(NULL);
+    unsigned batches = audio_calls;
+    reads = 0;
+    frame(0xff0000, 800);
+    frame(0xff0000, 801);
+    CHECK(reads == 0 && audio_calls == batches);
+    retro_deinit();
+    free(cart);
+    puts("libretro: shared ABI, RGB and stereo cadence, inputs and lifecycle passed");
+    return 0;
+}
