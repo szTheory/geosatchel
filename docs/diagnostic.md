@@ -1,0 +1,54 @@
+# Pocket Color diagnostic profile
+
+The authored cartridge boots from an original reset stub and takes the
+INT4 path at the start of vblank. Its handler reads the A button and
+changes the order of the scroll planes for the next visible frame.
+A sprite sits between the planes. The same handler sends a command through
+the sound mailbox and pulses Z80 NMI. The Z80 drives a stereo tone through
+the T6W28 ports. The machine schedules instruction effects at instruction
+boundaries and the renderer draws one line at a time. The profile covers
+that bounded scene and a 512 KiB byte-program and sector-erase flash witness.
+
+The native runner, source SDK consumer and relocated installed SDK
+consumer run the same generated cart. The gate compares complete raster
+and PCM digests across all three. It also checks the reset vector, IRQ stack
+return, first vblank at tick 78,280, steady frame period of 102,485 ticks,
+the overlapping RGB pixels, the sound mailbox timing and erased sector
+boundaries independently of the digest. Delaying vblank by one tick must
+trip the test for the first vblank edge.
+
+The board map, graphics timings and selected flash geometry are based on
+the [MAME Pocket driver](https://github.com/mamedev/mame/blob/6800daf6809eb5527ed9959767535b2f106775f8/src/mame/snk/ngp.cpp)
+and its [graphics device](https://github.com/mamedev/mame/blob/6800daf6809eb5527ed9959767535b2f106775f8/src/mame/snk/k1ge.cpp).
+The [Toshiba TLCS-900 family databook](https://bitsavers.trailing-edge.com/components/toshiba/_dataBook/1994_Toshiba_TLCS-900_16_Bit_Microcontroller.pdf)
+describes the instruction families and interrupt stack behavior. The
+[Z80 technical reference](https://is.umk.pl/~jacek/zx/faq/reference/z80reference.htm)
+describes NMI timing and stack operations. The [T6W28 routing reference](https://github.com/mamedev/mame/blob/6800daf6809eb5527ed9959767535b2f106775f8/src/devices/sound/t6w28.cpp) describes the shared divider and port attenuation. The fixture bytes are generated
+from the original source in `tests/make-fixtures.py`.
+
+## libfuturo
+
+This profile is distributed as a diagnostic build of the SDK. It applies
+`sdk/geosatchel.patch` to the dispatcher from the pinned
+[libfuturo revision](https://github.com/szTheory/libfuturo/tree/ee59aae281ff2d21a157c5aa2377197994fec559)
+and compiles the same native machine objects into the SDK archive. The
+package exports `libfuturo::libfuturo` for CMake consumers. The diagnostic
+and upstream synthetic profiles are available. Use the public SDK header
+with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
+`ngpc-authored-reset`.
+
+- Button bits 0–6 are Up, Down, Left, Right, A, B and Option. An advance
+  samples them at entry, and a new cartridge resets pending input.
+- A positive advance accepts one frame, RGB24 at 160 × 152 with a minimum
+  480-byte stride, and a caller span for 1,602 interleaved stereo S16 samples
+  at 48 kHz. It reports the actual sample count. A zero-work call returns no
+  output and does no guest work.
+- Bad record sizes, input masks, pointers or strides return
+  `LF_INVALID_ARGUMENT`. Unsupported configurations and diagnostic images
+  return `LF_UNSUPPORTED`. Oversize content and work return
+  `LF_LIMIT_EXCEEDED`. Short output spans return `LF_BUFFER_TOO_SMALL`.
+  Preflight rejections preserve live progress and caller buffers. A guest
+  fault reports `LF_STOP_CORE_HALTED` with no completed frame or output.
+- Load accepts a single authored cartridge span. A separate stock BIOS
+  requires a future contract. Media import, export and snapshots are
+  unavailable on this profile.

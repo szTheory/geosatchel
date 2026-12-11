@@ -1,0 +1,158 @@
+#include "pocket.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+_Static_assert(GS_FRAME_TICKS == LINE_TICKS * LINES, "frame clock");
+_Static_assert(GS_MAX_AUDIO_FRAMES == (GS_FRAME_TICKS + SAMPLE_TICKS - 1) / SAMPLE_TICKS,
+               "audio bound");
+
+static const uint8_t diagnostic_firmware[0x10000] = {
+    /* JP 0x200040; the rest of this authored stub is the vector table. */
+    [0] = 0x1b, [1] = 0x40, [2] = 0x00, [3] = 0x20,
+    [0xff02] = 0xff,
+    [0xff2c] = 0x00, [0xff2d] = 0x02, [0xff2e] = 0x20
+};
+
+gs_machine *gs_create(void)
+{
+    return calloc(1, sizeof(gs_machine));
+}
+
+void gs_destroy(gs_machine *machine)
+{
+    free(machine);
+}
+
+gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes)
+{
+    static const unsigned char signature[] = {'G', 'S', 'D', 'I', 1};
+    const uint8_t *image = cart;
+    if (!machine || !image)
+        return GS_INVALID_ARGUMENT;
+    if (bytes < sizeof(signature) + 2)
+        return GS_TRUNCATED_CART;
+    if (memcmp(image, signature, sizeof(signature)) != 0)
+        return GS_MALFORMED_CART;
+    if (image[sizeof(signature)] != 1)
+        return GS_WRONG_PROFILE;
+    if (image[sizeof(signature) + 1] != 1 || bytes > GS_CART_BYTES)
+        return GS_UNSUPPORTED_GEOMETRY;
+    if (bytes < GS_CART_BYTES)
+        return GS_TRUNCATED_CART;
+    memcpy(machine->cart, image, bytes);
+    machine->loaded = true;
+    return gs_reset(machine);
+}
+
+gs_status gs_reset(gs_machine *machine)
+{
+    if (!machine)
+        return GS_INVALID_ARGUMENT;
+    if (!machine->loaded)
+        return GS_NO_CART;
+    memset(&machine->run, 0, sizeof(machine->run));
+    machine->flash_state = 0;
+    machine->run.main.pc = gs_bus_read(machine, 0xffff00) |
+                           (uint32_t)gs_bus_read(machine, 0xffff01) << 8 |
+                           (uint32_t)gs_bus_read(machine, 0xffff02) << 16;
+    machine->run.main.sp = 0x100;
+    machine->run.main.sr = 0xf800;
+    machine->run.trace.reset_pc = machine->run.main.pc;
+    machine->run.video[4] = 255;
+    machine->run.video[5] = 255;
+    machine->run.tone.volume[0] = 15;
+    machine->run.tone.volume[1] = 15;
+    return GS_OK;
+}
+
+uint8_t gs_bus_read(const gs_machine *machine, uint32_t address)
+{
+    address &= 0xffffff;
+    if (address == 0xb0)
+        return (uint8_t)machine->run.buttons;
+    if (address < sizeof(machine->run.io))
+        return machine->run.io[address];
+    if (address >= 0x4000 && address < 0x8000)
+        return machine->run.ram[address - 0x4000];
+    if (address >= 0x8000 && address < 0xc000)
+        return machine->run.video[address - 0x8000];
+    if (address >= CART_BASE && address < CART_BASE + GS_CART_BYTES)
+        return machine->cart[address - CART_BASE];
+    if (address >= 0xff0000)
+        return diagnostic_firmware[address - 0xff0000];
+    return 0xff;
+}
+
+void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
+{
+    address &= 0xffffff;
+    if (address < sizeof(machine->run.io)) {
+        switch (address) {
+        case 0xb9:
+            if (value == 0x55) {
+                machine->run.sound = (gs_sound_cpu){
+                    .sp = 0xffff, .enabled = true, .next = machine->run.now
+                };
+            } else if (value == 0xaa) {
+                machine->run.sound.enabled = false;
+            }
+            break;
+        case 0xba:
+            if (machine->run.sound.enabled) {
+                machine->run.trace.sound_request_tick = machine->run.now;
+                machine->run.sound.nmi = true;
+            }
+            break;
+        }
+        machine->run.io[address] = value;
+    } else if (address >= 0x4000 && address < 0x8000) {
+        machine->run.ram[address - 0x4000] = value;
+    } else if (address >= 0x8000 && address < 0xc000) {
+        if (address >= 0x8200 && address < 0x8400 && (address & 1))
+            value &= 0x0f;
+        machine->run.video[address - 0x8000] = value;
+    } else if (address >= CART_BASE && address < CART_BASE + GS_CART_BYTES) {
+        gs_flash_write(machine, address - CART_BASE, value);
+    }
+}
+
+#ifndef GS_VBLANK_TICK_OFFSET
+#define GS_VBLANK_TICK_OFFSET 0
+#endif
+
+gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
+{
+    if (!machine || !frame || (buttons & ~(uint32_t)GS_BUTTONS))
+        return GS_INVALID_ARGUMENT;
+    *frame = (gs_frame){0};
+    if (!machine->loaded)
+        return GS_NO_CART;
+    if (machine->run.fault || machine->run.now > UINT64_MAX - 2 * GS_FRAME_TICKS)
+        return GS_GUEST_FAULT;
+
+    size_t samples = 0;
+    machine->run.buttons = buttons;
+    machine->run.video[0x10] &= (uint8_t)~0x40;
+    for (unsigned tick = 0; tick < GS_FRAME_TICKS; ++tick) {
+        if (tick && tick % LINE_TICKS == 0 && tick / LINE_TICKS <= GS_HEIGHT)
+            gs_draw_line(machine, tick / LINE_TICKS - 1);
+        if (tick == GS_HEIGHT * LINE_TICKS + GS_VBLANK_TICK_OFFSET) {
+            if (!machine->run.trace.first_vblank)
+                machine->run.trace.first_vblank = machine->run.now;
+            machine->run.video[0x10] |= 0x40;
+            machine->run.irq_pending = (machine->run.video[0] & 0x80) != 0;
+        }
+        gs_main_step(machine);
+        gs_sound_step(machine);
+        if (machine->run.fault)
+            return GS_GUEST_FAULT;
+        ++machine->run.now;
+        if (machine->run.now % SAMPLE_TICKS == 0) {
+            gs_tone_sample(machine, machine->run.audio + 2 * samples);
+            ++samples;
+        }
+    }
+    *frame = (gs_frame){machine->run.pixels, machine->run.audio, samples, machine->run.now};
+    return GS_OK;
+}

@@ -1,0 +1,70 @@
+#ifndef GS_POCKET_H
+#define GS_POCKET_H
+
+#include "geosatchel.h"
+#include <stdbool.h>
+
+enum {
+    CART_BASE = 0x200000, CART_ENTRY = CART_BASE + 0x40,
+    LINE_TICKS = 515, LINES = 199, SAMPLE_TICKS = GS_CLOCK / GS_AUDIO_RATE
+};
+
+typedef struct {
+    uint16_t period;
+    uint8_t volume[2];
+    uint8_t latch[2];
+    uint64_t phase_start;
+} gs_tone;
+
+typedef struct {
+    uint32_t pc, sp;
+    uint16_t sr;
+    uint8_t a;
+    bool halted;
+    uint64_t next;
+} gs_main_cpu;
+
+typedef struct {
+    uint16_t pc, sp;
+    uint8_t a;
+    bool enabled, halted, nmi;
+    uint64_t next;
+} gs_sound_cpu;
+
+typedef struct {
+    uint64_t first_vblank;
+    uint64_t irq_tick;
+    uint64_t sound_request_tick;
+    uint64_t sound_read_tick;
+    uint32_t reset_pc, irq_pc, fault_pc;
+    uint8_t fault_opcode;
+    unsigned irq_count;
+} gs_trace;
+
+struct gs_machine {
+    uint8_t cart[GS_CART_BYTES];
+    bool loaded;
+    unsigned flash_state;
+    struct {
+        uint8_t ram[0x4000], video[0x4000], io[0xc0];
+        uint8_t pixels[GS_WIDTH * GS_HEIGHT * 3];
+        int16_t audio[GS_MAX_AUDIO_FRAMES * 2];
+        gs_main_cpu main;
+        gs_sound_cpu sound;
+        gs_tone tone;
+        gs_trace trace;
+        uint64_t now;
+        uint32_t buttons;
+        bool fault, irq_pending;
+    } run;
+};
+
+uint8_t gs_bus_read(const gs_machine *machine, uint32_t address);
+void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value);
+void gs_flash_write(gs_machine *machine, size_t offset, uint8_t value);
+void gs_main_step(gs_machine *machine);
+void gs_sound_step(gs_machine *machine);
+void gs_draw_line(gs_machine *machine, unsigned line);
+void gs_tone_sample(const gs_machine *machine, int16_t *stereo);
+
+#endif

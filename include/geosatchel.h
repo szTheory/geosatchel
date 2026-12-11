@@ -1,0 +1,44 @@
+#ifndef GEOSATCHEL_H
+#define GEOSATCHEL_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+enum {
+    GS_WIDTH = 160,
+    GS_HEIGHT = 152,
+    GS_CLOCK = 6144000,
+    GS_FRAME_TICKS = 102485,
+    GS_AUDIO_RATE = 48000,
+    GS_MAX_AUDIO_FRAMES = 801,
+    GS_CART_BYTES = 512 * 1024
+};
+
+enum gs_button {
+    GS_UP = 1, GS_DOWN = 2, GS_LEFT = 4, GS_RIGHT = 8,
+    GS_A = 16, GS_B = 32, GS_OPTION = 64, GS_BUTTONS = 127
+};
+
+typedef enum {
+    GS_OK, GS_INVALID_ARGUMENT, GS_TRUNCATED_CART, GS_UNSUPPORTED_GEOMETRY,
+    GS_WRONG_PROFILE, GS_MALFORMED_CART, GS_NO_CART, GS_GUEST_FAULT
+} gs_status;
+
+typedef struct gs_machine gs_machine;
+
+typedef struct {
+    const uint8_t *rgb24;
+    const int16_t *stereo;
+    size_t audio_frames;
+    uint64_t ticks;
+} gs_frame;
+
+gs_machine *gs_create(void);
+void gs_destroy(gs_machine *machine);
+/* Copies the diagnostic image. A failure preserves the previous session. */
+gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes);
+gs_status gs_reset(gs_machine *machine);
+/* Runs at most one frame. Output spans are borrowed until the next operation. */
+gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame);
+
+#endif
