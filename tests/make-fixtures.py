@@ -97,6 +97,29 @@ def boot_pair():
     return firmware, cart
 
 
+def progress_pair(cart):
+    cart = bytearray(cart)
+    # Write different flash values for A and B, then display the programmed
+    # state by reading through the cartridge bus in the same guest program.
+    entry = 0x1000
+    slot = 0x278100
+    irq = bytearray()
+    for button, value in ((0x10, 0xfe), (0x20, 0xfc)):
+        program = (store(0x205555, 0xaa) + store(0x202aaa, 0x55) +
+                   store(0x205555, 0xa0) + store(slot, value))
+        irq += bytes.fromhex("c1 b0 00 21 c9 cc") + bytes((button, 0x66, len(program)))
+        irq += program
+    red = store(0x83e0, 0x0f)
+    show = bytes.fromhex("c2 00 81 27 21 c9 cc 01") + bytes((0x6e, len(red))) + red
+    irq += show + bytes((0x07,))
+    code = bytes.fromhex("47 00 70 00 00") + show  # LD XSP,$7000; show restored value
+    code += store(0x8000, 0x80) + store(0x71, 4) + bytes.fromhex("06 00 05 68 fd")
+    cart[0x1c:0x20] = (0x200000 + entry).to_bytes(4, "little")
+    cart[entry:entry + len(code)] = code
+    cart[0x200:0x200 + len(irq)] = irq
+    return cart
+
+
 if __name__ == "__main__":
     (root := Path(sys.argv[1])).mkdir(parents=True, exist_ok=True)
     (root / "color-diagnostic.ngc").write_bytes(diagnostic())
@@ -104,3 +127,4 @@ if __name__ == "__main__":
     bios, cart = boot_pair()
     (root / "geosatchel-boot.bios").write_bytes(bios)
     (root / "boot-witness.ngc").write_bytes(cart)
+    (root / "progress-witness.ngc").write_bytes(progress_pair(cart))

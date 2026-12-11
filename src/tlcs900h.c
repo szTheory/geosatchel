@@ -92,11 +92,11 @@ static unsigned execute(gs_machine *machine, uint8_t opcode)
             return 8;
         }
         break;
-    case 0xc1:                                             /* LD A,(nn) */
-        address = fetch(machine, 2);
+    case 0xc1: case 0xc2:                                  /* LD A,(nn) */
+        address = fetch(machine, opcode == 0xc1 ? 2u : 3u);
         if (fetch(machine, 1) == 0x21) {
             set_a(cpu, gs_bus_read(machine, address));
-            return 6;
+            return opcode == 0xc1 ? 6u : 7u;
         }
         break;
     case 0xc9:                                             /* AND A,n */

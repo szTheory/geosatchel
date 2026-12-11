@@ -83,3 +83,11 @@ The existing one-file diagnostic still runs from its built-in reset stub.
 
 The boot witness uses the [NGP cartridge header layout](https://fileformats.org/code/firmware/ngp/)
 and the [TLCS-900/H instruction and condition tables](https://github.com/mamedev/mame/tree/6800daf6809eb5527ed9959767535b2f106775f8/src/devices/cpu/tlcs900).
+
+On Linux and macOS, the libretro adapter stores modified raw cartridge flash
+in the frontend's save directory. The record binds the original cart digest,
+profile and geometry, and verifies the payload digest before import. The
+adapter flushes changes after a completed frame, using a temporary file and
+atomic replacement. A missing save directory setting gives volatile play.
+The SHA-256 implementation is built from the pinned Apache-2.0
+[libfuturo source](https://github.com/szTheory/libfuturo/blob/ee59aae281ff2d21a157c5aa2377197994fec559/src/sha256.c).

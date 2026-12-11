@@ -13,6 +13,21 @@ set_target_properties(geosatchel-libretro PROPERTIES
 target_include_directories(geosatchel-libretro PRIVATE "${retro_include}")
 target_link_libraries(geosatchel-libretro PRIVATE geosatchel)
 gs_c_target(geosatchel-libretro)
+install(TARGETS geosatchel-libretro LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/libretro"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/libretro")
+
+if(UNIX)
+    set(digest_revision ee59aae281ff2d21a157c5aa2377197994fec559)
+    set(digest_url "https://raw.githubusercontent.com/szTheory/libfuturo/${digest_revision}/src")
+    file(DOWNLOAD "${digest_url}/sha256.c" "${retro_include}/sha256.c"
+        EXPECTED_HASH SHA256=749ea201b205b6084388d5800edc42b00bb844aef4818b77a85d232058ed494f
+        TLS_VERIFY ON)
+    file(DOWNLOAD "${digest_url}/sha256.h" "${retro_include}/sha256.h"
+        EXPECTED_HASH SHA256=dd159a6488d6e5e394f3ecfd0b02e856f49b433845898a8faef6886446f65935
+        TLS_VERIFY ON)
+    target_sources(geosatchel-libretro PRIVATE save.c "${retro_include}/sha256.c")
+    target_compile_definitions(geosatchel-libretro PRIVATE GS_RETRO_PERSISTENCE)
+endif()
 
 if(BUILD_TESTING)
     add_executable(gs-libretro-test "${PROJECT_SOURCE_DIR}/tests/libretro.c")
@@ -21,4 +36,15 @@ if(BUILD_TESTING)
     gs_c_target(gs-libretro-test)
     add_dependencies(gs-libretro-test gs-fixtures)
     add_test(NAME libretro COMMAND gs-libretro-test "${diag_cart}" "${boot_cart}" "${fixture_dir}")
+endif()
+
+if(BUILD_TESTING AND UNIX)
+    add_executable(gs-libretro-save-test "${PROJECT_SOURCE_DIR}/tests/libretro-save.c")
+    target_include_directories(gs-libretro-save-test PRIVATE "${retro_include}" "${PROJECT_SOURCE_DIR}/sdk/consumer")
+    target_link_libraries(gs-libretro-save-test PRIVATE geosatchel-libretro)
+    gs_c_target(gs-libretro-save-test)
+    add_dependencies(gs-libretro-save-test gs-fixtures)
+    add_test(NAME save-restart COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
+        "${fixture_dir}" "${progress_cart}")
 endif()

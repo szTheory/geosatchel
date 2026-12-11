@@ -1,6 +1,7 @@
 #ifndef GEOSATCHEL_H
 #define GEOSATCHEL_H
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -44,6 +45,11 @@ gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes
 gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmware_bytes,
                         const void *cart, size_t cart_bytes);
 gs_status gs_reset(gs_machine *machine);
+/* Flash is machine-owned. A restored image becomes the clean baseline. */
+const uint8_t *gs_flash_image(const gs_machine *machine, size_t *bytes);
+gs_status gs_flash_restore(gs_machine *machine, const void *image, size_t bytes);
+bool gs_flash_changed(const gs_machine *machine);
+void gs_flash_mark_saved(gs_machine *machine);
 /* Runs at most one frame. Output spans are borrowed until the next operation. */
 gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame);
 

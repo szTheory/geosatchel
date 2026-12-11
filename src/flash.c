@@ -5,6 +5,37 @@
 enum { READ, UNLOCK_1, UNLOCK_2, PROGRAM, ERASE_1, ERASE_2, ERASE_BLOCK };
 enum { UNLOCK_A = 0x5555, UNLOCK_B = 0x2aaa };
 
+const uint8_t *gs_flash_image(const gs_machine *machine, size_t *bytes)
+{
+    if (!bytes)
+        return NULL;
+    *bytes = machine && machine->loaded ? GS_CART_BYTES : 0;
+    return *bytes ? machine->cart : NULL;
+}
+
+gs_status gs_flash_restore(gs_machine *machine, const void *image, size_t bytes)
+{
+    if (!machine || !image || bytes != GS_CART_BYTES)
+        return GS_INVALID_ARGUMENT;
+    if (!machine->loaded)
+        return GS_NO_CART;
+    memmove(machine->cart, image, bytes);
+    machine->flash_state = READ;
+    machine->flash_changed = false;
+    return GS_OK;
+}
+
+bool gs_flash_changed(const gs_machine *machine)
+{
+    return machine && machine->flash_changed;
+}
+
+void gs_flash_mark_saved(gs_machine *machine)
+{
+    if (machine)
+        machine->flash_changed = false;
+}
+
 static void erase(gs_machine *machine, size_t offset)
 {
     static const size_t top_boundaries[] = {0x70000, 0x78000, 0x7a000, 0x7c000, 0x80000};
@@ -19,7 +50,13 @@ static void erase(gs_machine *machine, size_t offset)
             }
         }
     }
-    memset(machine->cart + first, 0xff, last - first);
+    for (size_t i = first; i < last; ++i) {
+        if (machine->cart[i] == 0xff)
+            continue;
+        memset(machine->cart + i, 0xff, last - i);
+        machine->flash_changed = true;
+        break;
+    }
 }
 
 void gs_flash_write(gs_machine *machine, size_t offset, uint8_t value)
@@ -27,6 +64,8 @@ void gs_flash_write(gs_machine *machine, size_t offset, uint8_t value)
     unsigned state = machine->flash_state;
     machine->flash_state = READ;
     if (state == PROGRAM) {
+        if ((machine->cart[offset] & value) != machine->cart[offset])
+            machine->flash_changed = true;
         machine->cart[offset] &= value;
         return;
     }

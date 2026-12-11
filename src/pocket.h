@@ -44,6 +44,7 @@ struct gs_machine {
     uint8_t cart[GS_CART_BYTES];
     uint8_t firmware[GS_FIRMWARE_BYTES];
     bool loaded;
+    bool flash_changed;
     unsigned flash_state;
     struct {
         uint8_t ram[0x4000], video[0x4000], io[0xc0];

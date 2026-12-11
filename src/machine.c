@@ -29,6 +29,7 @@ static gs_status load(gs_machine *machine, const uint8_t *firmware, const uint8_
     memcpy(machine->firmware, firmware, GS_FIRMWARE_BYTES);
     memcpy(machine->cart, cart, GS_CART_BYTES);
     machine->loaded = true;
+    machine->flash_changed = false;
     return gs_reset(machine);
 }
 

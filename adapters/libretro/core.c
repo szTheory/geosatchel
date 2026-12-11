@@ -5,6 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef GS_RETRO_PERSISTENCE
+#include "save.h"
+static gs_save backing;
+#endif
+
 static retro_environment_t environment;
 static retro_video_refresh_t video;
 static retro_audio_sample_t audio;
@@ -13,6 +18,13 @@ static retro_input_poll_t input_poll;
 static retro_input_state_t input_state;
 static gs_machine *machine;
 static bool joypad = true;
+
+static void log_error(const char *message, int status)
+{
+    struct retro_log_callback logger = {0};
+    if (environment && environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logger) && logger.log)
+        logger.log(RETRO_LOG_ERROR, "geosatchel: %s (status %d)\n", message, status);
+}
 
 static const struct {
     unsigned id;
@@ -116,16 +128,31 @@ bool retro_load_game(const struct retro_game_info *game)
         return false;
     enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
     gs_status status = gs_load_diagnostic(candidate, game->data, game->size);
-    if (status == GS_MALFORMED_CART)
+    bool raw = status == GS_MALFORMED_CART;
+    if (raw)
         status = load_external_firmware(candidate, game);
     if (status != GS_OK) {
-        struct retro_log_callback logger = {0};
-        if (environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logger) && logger.log)
-            logger.log(RETRO_LOG_ERROR, "geosatchel: cartridge load refused (status %d)\n", status);
+        log_error("cartridge load refused", status);
         gs_destroy(candidate);
         return false;
     }
+#ifdef GS_RETRO_PERSISTENCE
+    gs_save next = {0};
+    const char *directory = NULL;
+    if (raw && !environment(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &directory))
+        directory = NULL;
+    if (!gs_save_flush(&backing, machine) ||
+        !gs_save_open(&next, directory, candidate, game->data, game->size)) {
+        log_error("flash backing refused", 1);
+        gs_save_close(&next);
+        gs_destroy(candidate);
+        return false;
+    }
+#endif
     if (!environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
+#ifdef GS_RETRO_PERSISTENCE
+        gs_save_close(&next);
+#endif
         gs_destroy(candidate);
         return false;
     }
@@ -135,6 +162,10 @@ bool retro_load_game(const struct retro_game_info *game)
             0, RETRO_DEVICE_JOYPAD, 0, controls[i].id, controls[i].description
         };
     environment(RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS, descriptions);
+#ifdef GS_RETRO_PERSISTENCE
+    gs_save_close(&backing);
+    backing = next;
+#endif
     gs_destroy(machine);
     machine = candidate;
     return true;
@@ -142,6 +173,11 @@ bool retro_load_game(const struct retro_game_info *game)
 
 void retro_unload_game(void)
 {
+#ifdef GS_RETRO_PERSISTENCE
+    if (!gs_save_flush(&backing, machine))
+        log_error("flash backing write failed", 1);
+    gs_save_close(&backing);
+#endif
     gs_destroy(machine);
     machine = NULL;
 }
@@ -171,6 +207,10 @@ void retro_run(void)
             video(NULL, GS_WIDTH, GS_HEIGHT, GS_WIDTH * sizeof(uint32_t));
         return;
     }
+#ifdef GS_RETRO_PERSISTENCE
+    if (!gs_save_flush(&backing, machine))
+        log_error("flash backing write failed", 1);
+#endif
     if (video) {
         static uint32_t pixels[GS_WIDTH * GS_HEIGHT];
         for (size_t i = 0; i < sizeof(pixels) / sizeof(pixels[0]); ++i) {
