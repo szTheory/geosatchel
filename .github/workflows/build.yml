@@ -3,6 +3,7 @@ name: Diagnostic build
 on:
   push:
     branches: [main]
+    tags: ['v*-preview.*']
   pull_request:
 
 permissions:

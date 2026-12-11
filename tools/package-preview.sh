@@ -35,10 +35,15 @@ for fixture in geosatchel-boot.bios boot-witness.ngc progress-witness.ngc; do
 done
 cp "$src/LICENSE" "$stage/"
 cp "$src/docs/authored-preview.md" "$stage/README.md"
+{
+    printf '%s\n\n' 'libretro API header'
+    sed -n '12,27p' "$work/build/adapters/libretro/include/libretro.h" | sed 's/^ \* \{0,1\}//'
+    printf '\n%s\n' 'SHA-256 implementation from libfuturo (Apache-2.0, see LICENSE).'
+} > "$stage/THIRD-PARTY-NOTICES"
 printf 'source_commit=%s\nplatform=linux-x86_64\nsource=https://github.com/szTheory/geosatchel\n' "$revision" > "$stage/SOURCE.txt"
 (
     cd "$stage"
-    sha256sum LICENSE README.md SOURCE.txt geosatchel_libretro.so geosatchel-boot.bios \
+    sha256sum LICENSE README.md SOURCE.txt THIRD-PARTY-NOTICES geosatchel_libretro.so geosatchel-boot.bios \
         boot-witness.ngc progress-witness.ngc > SHA256SUMS
 )
 LC_ALL=C tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
