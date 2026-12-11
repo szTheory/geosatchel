@@ -2,15 +2,18 @@
 #include "read-cart.h"
 
 #include <inttypes.h>
+#include <stdbool.h>
+#include <string.h>
 
 int main(int argc, char **argv)
 {
-    if (argc != 2) {
-        fprintf(stderr, "Usage: %s COLOR-DIAGNOSTIC.ngc\n", argv[0]);
+    bool external_firmware = argc == 4 && strcmp(argv[1], "--firmware") == 0;
+    if (argc != 2 && !external_firmware) {
+        fprintf(stderr, "Usage: %s [--firmware BIOS] CART.ngc\n", argv[0]);
         return 2;
     }
     size_t size = 0;
-    unsigned char *cart = read_cart(argv[1], GS_CART_BYTES + 1, &size);
+    unsigned char *cart = read_cart(argv[argc - 1], GS_CART_BYTES + 1, &size);
     gs_machine *machine = gs_create();
     if (!cart || !machine) {
         fprintf(stderr, "Could not read cartridge or allocate machine\n");
@@ -18,7 +21,15 @@ int main(int argc, char **argv)
         gs_destroy(machine);
         return 1;
     }
-    gs_status status = gs_load_diagnostic(machine, cart, size);
+    gs_status status;
+    if (external_firmware) {
+        size_t firmware_size = 0;
+        unsigned char *firmware = read_cart(argv[2], GS_FIRMWARE_BYTES + 1, &firmware_size);
+        status = gs_load_color(machine, firmware, firmware_size, cart, size);
+        free(firmware);
+    } else {
+        status = gs_load_diagnostic(machine, cart, size);
+    }
     free(cart);
     for (unsigned i = 0; status == GS_OK && i < 3; ++i) {
         gs_frame frame;

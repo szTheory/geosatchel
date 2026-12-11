@@ -5,7 +5,7 @@
 #include <stdbool.h>
 
 enum {
-    CART_BASE = 0x200000, CART_ENTRY = CART_BASE + 0x40,
+    CART_BASE = 0x200000, FIRMWARE_BASE = 0xff0000,
     LINE_TICKS = 515, LINES = 199, SAMPLE_TICKS = GS_CLOCK / GS_AUDIO_RATE
 };
 
@@ -17,9 +17,8 @@ typedef struct {
 } gs_tone;
 
 typedef struct {
-    uint32_t pc, sp;
+    uint32_t pc, sp, xwa;
     uint16_t sr;
-    uint8_t a;
     bool halted;
     uint64_t next;
 } gs_main_cpu;
@@ -43,6 +42,7 @@ typedef struct {
 
 struct gs_machine {
     uint8_t cart[GS_CART_BYTES];
+    uint8_t firmware[GS_FIRMWARE_BYTES];
     bool loaded;
     unsigned flash_state;
     struct {

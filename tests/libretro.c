@@ -12,9 +12,14 @@ static unsigned inputs, video_calls, audio_calls, polls, reads, format_calls;
 static size_t audio_frames;
 static bool allow_format = true, audible;
 static uint32_t overlap;
+static const char *system_directory;
 
 static bool frontend(unsigned command, void *data)
 {
+    if (command == RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY) {
+        *(const char **)data = system_directory;
+        return system_directory != NULL;
+    }
     if (command == RETRO_ENVIRONMENT_SET_PIXEL_FORMAT) {
         CHECK(*(enum retro_pixel_format *)data == RETRO_PIXEL_FORMAT_XRGB8888);
         ++format_calls;
@@ -85,7 +90,7 @@ static void frame(uint32_t expected_color, size_t expected_audio)
 
 int main(int argc, char **argv)
 {
-    CHECK(argc == 2);
+    CHECK(argc == 4);
     size_t size = 0;
     unsigned char *cart = read_cart(argv[1], CART_SIZE + 1, &size);
     CHECK(cart && size == CART_SIZE);
@@ -156,7 +161,23 @@ int main(int argc, char **argv)
     frame(0xff0000, 800);
     frame(0xff0000, 801);
     CHECK(reads == 0 && audio_calls == batches);
+
+    size_t boot_size = 0;
+    unsigned char *boot = read_cart(argv[2], CART_SIZE + 1, &boot_size);
+    CHECK(boot && boot_size == CART_SIZE);
+    struct retro_game_info boot_game = {.data = boot, .size = boot_size};
+    CHECK(!retro_load_game(&boot_game));
+    frame(0xff0000, 800);
+    system_directory = argv[3];
+    CHECK(retro_load_game(&boot_game));
+    retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
+    frame(0xff0000, 800);
+    frame(0x00ff00, 801);
+    system_directory = NULL;
+    CHECK(!retro_load_game(&boot_game));
+    frame(0x00ff00, 800);
     retro_deinit();
+    free(boot);
     free(cart);
     puts("libretro: shared ABI, RGB and stereo cadence, inputs and lifecycle passed");
     return 0;

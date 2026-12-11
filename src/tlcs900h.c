@@ -33,6 +33,11 @@ static uint32_t pop(gs_machine *machine, unsigned bytes)
     return value;
 }
 
+static void set_a(gs_main_cpu *cpu, uint8_t value)
+{
+    cpu->xwa = (cpu->xwa & UINT32_C(0xffffff00)) | value;
+}
+
 static unsigned accept_irq(gs_machine *machine, unsigned priority)
 {
     gs_main_cpu *cpu = &machine->run.main;
@@ -68,35 +73,50 @@ static unsigned execute(gs_machine *machine, uint8_t opcode)
         gs_bus_write(machine, address, (uint8_t)fetch(machine, 1));
         return 5;
     case 0x1b: cpu->pc = fetch(machine, 3); return 6;       /* JP nn */
+    case 0x21: set_a(cpu, (uint8_t)fetch(machine, 1)); return 2; /* LD A,n */
     case 0x47: cpu->sp = fetch(machine, 4); return 5;       /* LD XSP,nn */
-    case 0x60: case 0x66: case 0x6e: {                     /* JR T/Z/NZ */
+    case 0x60: case 0x66: case 0x68: case 0x6e: {          /* JR F/Z/T/NZ */
         int delta = (int)fetch(machine, 1);
         bool zero = (cpu->sr & ZERO) != 0;
-        if (opcode == 0x60 || zero == (opcode == 0x66)) {
+        if (opcode == 0x68 || (opcode != 0x60 && zero == (opcode == 0x66))) {
             if (delta >= 128)
                 delta -= 256;
             cpu->pc = (cpu->pc + (uint32_t)delta) & 0xffffff;
-            return 4;
+            return 5;
         }
         return 2;
     }
+    case 0xb0:                                             /* JP T,(XWA) */
+        if (fetch(machine, 1) == 0xd8) {
+            cpu->pc = cpu->xwa & 0xffffff;
+            return 8;
+        }
+        break;
     case 0xc1:                                             /* LD A,(nn) */
         address = fetch(machine, 2);
         if (fetch(machine, 1) == 0x21) {
-            cpu->a = gs_bus_read(machine, address);
+            set_a(cpu, gs_bus_read(machine, address));
             return 6;
         }
         break;
     case 0xc9:                                             /* AND A,n */
         if (fetch(machine, 1) == 0xcc) {
-            cpu->a &= (uint8_t)fetch(machine, 1);
-            unsigned parity = (unsigned)(cpu->a ^ (cpu->a >> 4));
+            uint8_t result = (uint8_t)(cpu->xwa & fetch(machine, 1));
+            set_a(cpu, result);
+            unsigned parity = (unsigned)(result ^ (result >> 4));
             parity ^= parity >> 2;
             parity ^= parity >> 1;
             cpu->sr = (uint16_t)((cpu->sr & 0xff00) | HALF_CARRY |
-                       (cpu->a & SIGN) | (!cpu->a ? ZERO : 0) |
+                       (result & SIGN) | (!result ? ZERO : 0) |
                        (!(parity & 1) ? PARITY : 0));
             return 3;
+        }
+        break;
+    case 0xe2:                                             /* LD XWA,(nnn) */
+        address = fetch(machine, 3);
+        if (fetch(machine, 1) == 0x20) {
+            cpu->xwa = read_le(machine, address, 4);
+            return 9;
         }
         break;
     case 0xf1: case 0xf2:                                  /* LD (nn),n */
@@ -105,6 +125,10 @@ static unsigned execute(gs_machine *machine, uint8_t opcode)
         if (sub == 0) {
             gs_bus_write(machine, address, (uint8_t)fetch(machine, 1));
             return opcode == 0xf1 ? 7u : 8u;
+        }
+        if (sub == 0x41) {                                  /* LD (nn),A */
+            gs_bus_write(machine, address, (uint8_t)cpu->xwa);
+            return opcode == 0xf1 ? 6u : 7u;
         }
         break;
     }

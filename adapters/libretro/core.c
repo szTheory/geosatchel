@@ -1,6 +1,9 @@
 #include "geosatchel.h"
 
 #include <libretro.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
 static retro_environment_t environment;
 static retro_video_refresh_t video;
@@ -70,6 +73,40 @@ void retro_set_controller_port_device(unsigned port, unsigned device)
         joypad = device == RETRO_DEVICE_JOYPAD;
 }
 
+static gs_status load_external_firmware(gs_machine *candidate, const struct retro_game_info *game)
+{
+    const char *system_dir = NULL;
+    static const char suffix[] = "/geosatchel-boot.bios";
+    if (!environment(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system_dir) ||
+        !system_dir || !system_dir[0])
+        return GS_NO_FIRMWARE;
+    size_t length = strlen(system_dir);
+    if (length > SIZE_MAX - sizeof(suffix))
+        return GS_INVALID_ARGUMENT;
+    char *path = malloc(length + sizeof(suffix));
+    if (!path)
+        return GS_INVALID_ARGUMENT;
+    memcpy(path, system_dir, length);
+    memcpy(path + length, suffix, sizeof(suffix));
+    FILE *file = fopen(path, "rb");
+    free(path);
+    if (!file)
+        return GS_NO_FIRMWARE;
+
+    uint8_t *bytes = malloc(GS_FIRMWARE_BYTES + 1);
+    if (!bytes) {
+        fclose(file);
+        return GS_INVALID_ARGUMENT;
+    }
+    size_t size = fread(bytes, 1, GS_FIRMWARE_BYTES + 1, file);
+    int failed = ferror(file);
+    fclose(file);
+    gs_status status = failed ? GS_MALFORMED_FIRMWARE :
+                                gs_load_color(candidate, bytes, size, game->data, game->size);
+    free(bytes);
+    return status;
+}
+
 bool retro_load_game(const struct retro_game_info *game)
 {
     if (!game || !game->data || !environment)
@@ -78,8 +115,17 @@ bool retro_load_game(const struct retro_game_info *game)
     if (!candidate)
         return false;
     enum retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
-    if (gs_load_diagnostic(candidate, game->data, game->size) != GS_OK ||
-        !environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
+    gs_status status = gs_load_diagnostic(candidate, game->data, game->size);
+    if (status == GS_MALFORMED_CART)
+        status = load_external_firmware(candidate, game);
+    if (status != GS_OK) {
+        struct retro_log_callback logger = {0};
+        if (environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logger) && logger.log)
+            logger.log(RETRO_LOG_ERROR, "geosatchel: cartridge load refused (status %d)\n", status);
+        gs_destroy(candidate);
+        return false;
+    }
+    if (!environment(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format)) {
         gs_destroy(candidate);
         return false;
     }

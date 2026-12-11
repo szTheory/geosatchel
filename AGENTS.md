@@ -13,6 +13,9 @@ geosatchel is a portable-C emulator project for the SNK Neo Geo Pocket and Neo G
   success, failure and boundary behavior. Use deterministic properties,
   meaningful mutation checks and independent references where they reveal bugs.
   Minimize discoveries into ordinary regression tests.
+- Keep implementing CPU, devices, boot and host behavior with authored or
+  rights-cleared firmware and homebrew when owner media is unavailable.
+  Use owner media to qualify the stock route and report that evidence separately.
 - Keep owner data, firmware, game files and raw playtest logs in `.local/` or
   outside the checkout. Commit only deliberately publishable, rights-cleared
   materials. Read [maintainer workflow](docs/maintainer-workflow.md) before

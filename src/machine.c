@@ -7,7 +7,7 @@ _Static_assert(GS_FRAME_TICKS == LINE_TICKS * LINES, "frame clock");
 _Static_assert(GS_MAX_AUDIO_FRAMES == (GS_FRAME_TICKS + SAMPLE_TICKS - 1) / SAMPLE_TICKS,
                "audio bound");
 
-static const uint8_t diagnostic_firmware[0x10000] = {
+static const uint8_t diagnostic_firmware[GS_FIRMWARE_BYTES] = {
     /* JP 0x200040; the rest of this authored stub is the vector table. */
     [0] = 0x1b, [1] = 0x40, [2] = 0x00, [3] = 0x20,
     [0xff02] = 0xff,
@@ -22,6 +22,14 @@ gs_machine *gs_create(void)
 void gs_destroy(gs_machine *machine)
 {
     free(machine);
+}
+
+static gs_status load(gs_machine *machine, const uint8_t *firmware, const uint8_t *cart)
+{
+    memcpy(machine->firmware, firmware, GS_FIRMWARE_BYTES);
+    memcpy(machine->cart, cart, GS_CART_BYTES);
+    machine->loaded = true;
+    return gs_reset(machine);
 }
 
 gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes)
@@ -40,9 +48,37 @@ gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes
         return GS_UNSUPPORTED_GEOMETRY;
     if (bytes < GS_CART_BYTES)
         return GS_TRUNCATED_CART;
-    memcpy(machine->cart, image, bytes);
-    machine->loaded = true;
-    return gs_reset(machine);
+    return load(machine, diagnostic_firmware, image);
+}
+
+gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmware_bytes,
+                        const void *cart, size_t cart_bytes)
+{
+    const uint8_t *rom = firmware;
+    const uint8_t *image = cart;
+    if (!machine || !image)
+        return GS_INVALID_ARGUMENT;
+    if (!rom || !firmware_bytes)
+        return GS_NO_FIRMWARE;
+    if (firmware_bytes != GS_FIRMWARE_BYTES || rom[0xff02] != 0xff)
+        return GS_MALFORMED_FIRMWARE;
+    unsigned reset = rom[0xff00] | (unsigned)rom[0xff01] << 8;
+    if (reset >= 0xff00)
+        return GS_MALFORMED_FIRMWARE;
+    if (cart_bytes < GS_CART_BYTES)
+        return GS_TRUNCATED_CART;
+    if (cart_bytes != GS_CART_BYTES)
+        return GS_UNSUPPORTED_GEOMETRY;
+
+    uint32_t entry = image[0x1c] | (uint32_t)image[0x1d] << 8 |
+                     (uint32_t)image[0x1e] << 16 | (uint32_t)image[0x1f] << 24;
+    if (entry < CART_BASE + 0x40 || entry >= CART_BASE + GS_CART_BYTES)
+        return GS_MALFORMED_CART;
+    if (image[0x23] == 0)
+        return GS_WRONG_PROFILE;
+    if (image[0x23] != 0x10)
+        return GS_MALFORMED_CART;
+    return load(machine, rom, image);
 }
 
 gs_status gs_reset(gs_machine *machine)
@@ -79,8 +115,8 @@ uint8_t gs_bus_read(const gs_machine *machine, uint32_t address)
         return machine->run.video[address - 0x8000];
     if (address >= CART_BASE && address < CART_BASE + GS_CART_BYTES)
         return machine->cart[address - CART_BASE];
-    if (address >= 0xff0000)
-        return diagnostic_firmware[address - 0xff0000];
+    if (address >= FIRMWARE_BASE)
+        return machine->firmware[address - FIRMWARE_BASE];
     return 0xff;
 }
 

@@ -11,7 +11,8 @@ enum {
     GS_FRAME_TICKS = 102485,
     GS_AUDIO_RATE = 48000,
     GS_MAX_AUDIO_FRAMES = 801,
-    GS_CART_BYTES = 512 * 1024
+    GS_CART_BYTES = 512 * 1024,
+    GS_FIRMWARE_BYTES = 64 * 1024
 };
 
 enum gs_button {
@@ -21,7 +22,8 @@ enum gs_button {
 
 typedef enum {
     GS_OK, GS_INVALID_ARGUMENT, GS_TRUNCATED_CART, GS_UNSUPPORTED_GEOMETRY,
-    GS_WRONG_PROFILE, GS_MALFORMED_CART, GS_NO_CART, GS_GUEST_FAULT
+    GS_WRONG_PROFILE, GS_MALFORMED_CART, GS_NO_CART, GS_GUEST_FAULT,
+    GS_NO_FIRMWARE, GS_MALFORMED_FIRMWARE
 } gs_status;
 
 typedef struct gs_machine gs_machine;
@@ -37,6 +39,10 @@ gs_machine *gs_create(void);
 void gs_destroy(gs_machine *machine);
 /* Copies the diagnostic image. A failure preserves the previous session. */
 gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes);
+/* Copies separately supplied firmware and a raw Color cartridge. Admission
+   checks the boot structure. A failed load preserves the previous session. */
+gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmware_bytes,
+                        const void *cart, size_t cart_bytes);
 gs_status gs_reset(gs_machine *machine);
 /* Runs at most one frame. Output spans are borrowed until the next operation. */
 gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame);

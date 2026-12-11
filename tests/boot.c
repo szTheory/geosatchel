@@ -1,0 +1,73 @@
+#include "pocket.h"
+#include "read-cart.h"
+
+#include <string.h>
+
+#define CHECK(expr) do { if (!(expr)) { \
+    fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); exit(1); \
+} } while (0)
+
+int main(int argc, char **argv)
+{
+    CHECK(argc == 3);
+    size_t firmware_size = 0, cart_size = 0;
+    unsigned char *firmware = read_cart(argv[1], GS_FIRMWARE_BYTES + 1, &firmware_size);
+    unsigned char *cart = read_cart(argv[2], GS_CART_BYTES + 1, &cart_size);
+    gs_machine *machine = gs_create();
+    CHECK(firmware && cart && machine);
+    CHECK(firmware_size == GS_FIRMWARE_BYTES && cart_size == GS_CART_BYTES);
+    CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_OK);
+    CHECK(machine->run.trace.reset_pc == 0xff0100);
+    firmware[0x102] = 0x01;
+    cart[0x300] = 0x01;
+    gs_frame frame;
+    CHECK(gs_run_frame(machine, GS_A, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x4000) == 0xa5);
+    CHECK(machine->run.trace.irq_tick == 78280 && machine->run.trace.irq_pc == 0x200200);
+    CHECK(frame.ticks == GS_FRAME_TICKS && frame.audio_frames == 800);
+    static const uint8_t red[] = {255, 0, 0}, green[] = {0, 255, 0};
+    const size_t overlap = 3 * (32 * GS_WIDTH + 32);
+    CHECK(memcmp(frame.rgb24 + overlap, red, sizeof(red)) == 0);
+
+    CHECK(gs_load_color(machine, NULL, 0, cart, cart_size) == GS_NO_FIRMWARE);
+    CHECK(gs_load_color(machine, firmware, firmware_size - 1, cart, cart_size) ==
+          GS_MALFORMED_FIRMWARE);
+    firmware[0xff02] = 0;
+    CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) ==
+          GS_MALFORMED_FIRMWARE);
+    firmware[0xff02] = 0xff;
+    CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size - 1) ==
+          GS_TRUNCATED_CART);
+    CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size + 1) ==
+          GS_UNSUPPORTED_GEOMETRY);
+    cart[0x23] = 0;
+    CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_WRONG_PROFILE);
+    cart[0x23] = 0x10;
+    cart[0x1e] = 0x28;
+    CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_MALFORMED_CART);
+
+    CHECK(gs_run_frame(machine, GS_A, &frame) == GS_OK && frame.ticks == 2 * GS_FRAME_TICKS);
+    CHECK(memcmp(frame.rgb24 + overlap, green, sizeof(green)) == 0);
+    CHECK(gs_run_frame(machine, GS_A | GS_RIGHT, &frame) == GS_OK);
+    CHECK(gs_run_frame(machine, GS_A | GS_RIGHT, &frame) == GS_OK);
+    CHECK(memcmp(frame.rgb24 + overlap, red, sizeof(red)) == 0);
+    CHECK(memcmp(frame.rgb24 + overlap + 8 * 3, green, sizeof(green)) == 0);
+    CHECK(gs_reset(machine) == GS_OK && gs_bus_read(machine, 0x4000) == 0);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK && frame.ticks == GS_FRAME_TICKS);
+    CHECK(gs_bus_read(machine, 0x4000) == 0xa5);
+
+    /* Replay at a different entry address filled with an unsupported opcode.
+       If firmware hardcodes the original entry, this run incorrectly succeeds. */
+    firmware[0x102] = 0x21;
+    cart[0x1d] = 0x04;
+    cart[0x1e] = 0x20;
+    cart[0x400] = 0x01;
+    CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_OK);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_GUEST_FAULT);
+    CHECK(machine->run.trace.fault_pc == 0x200400 && machine->run.trace.fault_opcode == 0x01);
+
+    gs_destroy(machine);
+    free(firmware);
+    free(cart);
+    return 0;
+}

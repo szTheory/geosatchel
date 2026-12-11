@@ -60,3 +60,26 @@ negotiates XRGB8888 video, uses the machine's frame and audio rates, and
 maps Option to RetroPad Select. The harness exercises the authored
 cartridge through the shared ABI. Stock firmware and retail cartridges
 still require their own boot qualification.
+
+## Separately loaded firmware
+
+The build also generates `geosatchel-boot.bios` and `boot-witness.ngc` in
+the fixtures directory. The original firmware starts at its reset vector,
+sets a value in RAM and reads the entry address from the cartridge header
+before jumping to it. The cartridge checks the startup value and responds
+to A and Right while producing video and audio. The firmware and raw Color
+cartridge admission checks cover image size, the reset and entry addresses,
+and the cartridge mode. Authentic firmware identity and commercial software
+compatibility remain unqualified.
+
+```sh
+build/geosatchel-diagnostic --firmware build/fixtures/geosatchel-boot.bios \
+    build/fixtures/boot-witness.ngc
+```
+
+For the libretro witness, place the generated firmware in the frontend's
+system directory as `geosatchel-boot.bios`, then load `boot-witness.ngc`.
+The existing one-file diagnostic still runs from its built-in reset stub.
+
+The boot witness uses the [NGP cartridge header layout](https://fileformats.org/code/firmware/ngp/)
+and the [TLCS-900/H instruction and condition tables](https://github.com/mamedev/mame/tree/6800daf6809eb5527ed9959767535b2f106775f8/src/devices/cpu/tlcs900).
