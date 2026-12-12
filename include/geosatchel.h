@@ -29,6 +29,16 @@ typedef enum {
 
 typedef struct gs_machine gs_machine;
 
+typedef enum {
+    GS_CPU_NONE, GS_CPU_TLCS900H, GS_CPU_Z80
+} gs_cpu;
+
+typedef struct {
+    gs_cpu cpu;
+    uint32_t pc;
+    uint8_t opcode;
+} gs_guest_fault;
+
 typedef struct {
     const uint8_t *rgb24;
     const int16_t *stereo;
@@ -50,7 +60,11 @@ const uint8_t *gs_flash_image(const gs_machine *machine, size_t *bytes);
 gs_status gs_flash_restore(gs_machine *machine, const void *image, size_t bytes);
 bool gs_flash_changed(const gs_machine *machine);
 void gs_flash_mark_saved(gs_machine *machine);
-/* Runs at most one frame. Output spans are borrowed until the next operation. */
+/* Runs at most one frame. Output spans are borrowed until the next operation.
+   On GS_GUEST_FAULT, ticks is the stop position and output spans are empty. */
 gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame);
+/* Returns the first CPU fault in the current session, if available. The
+   program counter is in that CPU's address space. Reset clears the fault. */
+bool gs_get_guest_fault(const gs_machine *machine, gs_guest_fault *fault);
 
 #endif

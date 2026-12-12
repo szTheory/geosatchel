@@ -111,9 +111,7 @@ void gs_sound_step(gs_machine *machine)
             }
             /* fall through */
         default:
-            machine->run.fault = true;
-            machine->run.trace.fault_pc = 0x7000u + pc;
-            machine->run.trace.fault_opcode = opcode;
+            machine->run.fault = (gs_guest_fault){GS_CPU_Z80, pc, opcode};
             return;
         }
     }

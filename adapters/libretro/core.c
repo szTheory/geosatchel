@@ -1,6 +1,7 @@
 #include "geosatchel.h"
 
 #include <libretro.h>
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,12 +19,34 @@ static retro_input_poll_t input_poll;
 static retro_input_state_t input_state;
 static gs_machine *machine;
 static bool joypad = true;
+static bool frame_failure_logged;
 
 static void log_error(const char *message, int status)
 {
     struct retro_log_callback logger = {0};
     if (environment && environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logger) && logger.log)
         logger.log(RETRO_LOG_ERROR, "geosatchel: %s (status %d)\n", message, status);
+}
+
+static void log_frame_failure(gs_status status, uint64_t tick)
+{
+    if (frame_failure_logged)
+        return;
+    frame_failure_logged = true;
+    struct retro_log_callback logger = {0};
+    if (!environment || !environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logger) || !logger.log)
+        return;
+    uint64_t frame = tick / GS_FRAME_TICKS + 1;
+    gs_guest_fault fault;
+    if (gs_get_guest_fault(machine, &fault)) {
+        const char *cpu = fault.cpu == GS_CPU_TLCS900H ? "TLCS-900/H" : "Z80";
+        logger.log(RETRO_LOG_ERROR, "geosatchel: frame failed status=%d frame=%" PRIu64
+                   " tick=%" PRIu64 " cpu=%s pc=0x%06" PRIx32 " opcode=0x%02x\n",
+                   status, frame, tick, cpu, fault.pc, (unsigned)fault.opcode);
+    } else {
+        logger.log(RETRO_LOG_ERROR, "geosatchel: frame failed status=%d frame=%" PRIu64
+                   " tick=%" PRIu64 "\n", status, frame, tick);
+    }
 }
 
 static const struct {
@@ -168,6 +191,7 @@ bool retro_load_game(const struct retro_game_info *game)
 #endif
     gs_destroy(machine);
     machine = candidate;
+    frame_failure_logged = false;
     return true;
 }
 
@@ -184,8 +208,8 @@ void retro_unload_game(void)
 
 void retro_reset(void)
 {
-    if (machine)
-        gs_reset(machine);
+    if (machine && gs_reset(machine) == GS_OK)
+        frame_failure_logged = false;
 }
 
 void retro_run(void)
@@ -201,8 +225,10 @@ void retro_run(void)
                 buttons |= controls[i].button;
         }
     }
-    gs_frame frame;
-    if (gs_run_frame(machine, buttons, &frame) != GS_OK) {
+    gs_frame frame = {0};
+    gs_status status = gs_run_frame(machine, buttons, &frame);
+    if (status != GS_OK) {
+        log_frame_failure(status, frame.ticks);
         if (video)
             video(NULL, GS_WIDTH, GS_HEIGHT, GS_WIDTH * sizeof(uint32_t));
         return;

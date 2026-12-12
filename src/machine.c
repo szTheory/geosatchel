@@ -158,6 +158,14 @@ void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
 #define GS_VBLANK_TICK_OFFSET 0
 #endif
 
+bool gs_get_guest_fault(const gs_machine *machine, gs_guest_fault *fault)
+{
+    if (!machine || !fault || machine->run.fault.cpu == GS_CPU_NONE)
+        return false;
+    *fault = machine->run.fault;
+    return true;
+}
+
 gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
 {
     if (!machine || !frame || (buttons & ~(uint32_t)GS_BUTTONS))
@@ -165,7 +173,9 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
     *frame = (gs_frame){0};
     if (!machine->loaded)
         return GS_NO_CART;
-    if (machine->run.fault || machine->run.now > UINT64_MAX - 2 * GS_FRAME_TICKS)
+    frame->ticks = machine->run.now;
+    if (machine->run.fault.cpu != GS_CPU_NONE ||
+        machine->run.now > UINT64_MAX - 2 * GS_FRAME_TICKS)
         return GS_GUEST_FAULT;
 
     size_t samples = 0;
@@ -181,9 +191,12 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
             machine->run.irq_pending = (machine->run.video[0] & 0x80) != 0;
         }
         gs_main_step(machine);
-        gs_sound_step(machine);
-        if (machine->run.fault)
+        if (machine->run.fault.cpu == GS_CPU_NONE)
+            gs_sound_step(machine);
+        if (machine->run.fault.cpu != GS_CPU_NONE) {
+            frame->ticks = machine->run.now;
             return GS_GUEST_FAULT;
+        }
         ++machine->run.now;
         if (machine->run.now % SAMPLE_TICKS == 0) {
             gs_tone_sample(machine, machine->run.audio + 2 * samples);

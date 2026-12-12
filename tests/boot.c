@@ -18,6 +18,7 @@ int main(int argc, char **argv)
     CHECK(firmware_size == GS_FIRMWARE_BYTES && cart_size == GS_CART_BYTES);
     CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_OK);
     CHECK(machine->run.trace.reset_pc == 0xff0100);
+    unsigned char firmware_instruction = firmware[0x102];
     firmware[0x102] = 0x01;
     cart[0x300] = 0x01;
     gs_frame frame;
@@ -58,13 +59,17 @@ int main(int argc, char **argv)
 
     /* Replay at a different entry address filled with an unsupported opcode.
        If firmware hardcodes the original entry, this run incorrectly succeeds. */
-    firmware[0x102] = 0x21;
+    firmware[0x102] = firmware_instruction;
     cart[0x1d] = 0x04;
     cart[0x1e] = 0x20;
     cart[0x400] = 0x01;
     CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_OK);
     CHECK(gs_run_frame(machine, 0, &frame) == GS_GUEST_FAULT);
-    CHECK(machine->run.trace.fault_pc == 0x200400 && machine->run.trace.fault_opcode == 0x01);
+    gs_guest_fault fault;
+    CHECK(gs_get_guest_fault(machine, &fault) && fault.cpu == GS_CPU_TLCS900H &&
+          fault.pc == 0x200400 && fault.opcode == 0x01);
+    CHECK(frame.ticks != 0 && frame.rgb24 == NULL && frame.stereo == NULL);
+    CHECK(gs_reset(machine) == GS_OK && !gs_get_guest_fault(machine, &fault));
 
     gs_destroy(machine);
     free(firmware);

@@ -106,6 +106,87 @@ static void flash(gs_machine *machine, const unsigned char *cart, size_t size)
     }
 }
 
+static void startup_cpu(gs_machine *machine)
+{
+    static const uint8_t program[] = {
+        0x21, 0xa5,                         /* LD A,0xa5 in reset bank */
+        0x17, 0x03,                         /* LDF 3 */
+        0x40, 0x04, 0, 0, 0,               /* LD XWA,4 */
+        0xe8, 0x68,                         /* DEC 8,XWA → 0xfffffffc */
+        0xf1, 0x00, 0x41, 0x41,            /* LD (0x4100),A */
+        0x17, 0x00,                         /* LDF 0 */
+        0xf1, 0x01, 0x41, 0x41,            /* LD (0x4101),A */
+        0x47, 0x00, 0x70, 0, 0,            /* LD XSP,0x7000 */
+        0xef, 0x6a,                         /* DEC 2,XSP */
+        0x44, 0x78, 0x56, 0x34, 0x12,      /* LD XIX,0x12345678 */
+        0x34, 0xcd, 0xab,                   /* LD IX,0xabcd */
+        0x3c,                               /* PUSH XIX */
+        0x5e,                               /* POP XIZ */
+        0x1d, 0x00, 0x42, 0x00,            /* CALL 0x004200 */
+        0x14,                               /* PUSH A */
+        0x21, 0x0f,                         /* LD A,0x0f */
+        0x15,                               /* POP A */
+        0xc1, 0x00, 0x41, 0x3f, 0xfd,      /* CP (0x4100),0xfd */
+        0xf1, 0x00, 0x41, 0xb7,            /* RES 7,(0x4100) */
+        0xc7, 0x30, 0xae,                   /* LD A3,6 without switching banks */
+        0xc7, 0x31, 0x03, 0x9e,            /* LD W3,0x9e */
+        0xd7, 0x32, 0xad,                   /* LD QWA3,5 */
+        0xd8, 0x68,                         /* DEC 8,WA in bank zero */
+        0x02, 0xd8, 0xd0, 0x03,            /* PUSH SR; XOR WA,WA; POP SR */
+        0xc8, 0xd8,                         /* CP W,0 */
+        0xf0, 0x38, 0x40,                  /* LD (0x38),W */
+        0xc8, 0x03, 0x7f,                  /* LD W,0x7f */
+        0x21, 0x01,                         /* LD A,1 */
+        0xc9, 0x80,                         /* ADD W,A */
+        0x42, 0x01, 0x43, 0x00, 0x00,      /* LD XDE,0x4301 */
+        0x21, 0xff,                         /* LD A,-1 */
+        0xe3, 0x03, 0xe8, 0xe0, 0x21,      /* LD XBC,(XDE+A) */
+        0x1e, 0x01, 0x00,                  /* CALR +1 */
+        0x05, 0x0e                         /* HALT; subroutine: RET */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    gs_bus_write(machine, 0x38, 0xa5);
+    for (unsigned i = 0; i < sizeof(program); ++i)
+        gs_bus_write(machine, 0x4000 + i, program[i]);
+    gs_bus_write(machine, 0x4200, 0x0e);     /* RET */
+    gs_bus_write(machine, 0x4300, 0x11);
+    gs_bus_write(machine, 0x4301, 0x22);
+    gs_bus_write(machine, 0x4302, 0x33);
+    gs_bus_write(machine, 0x4303, 0x44);
+    machine->run.main.pc = 0x4000;
+    machine->run.main.sr |= 0x0041;          /* Z and C must be preserved. */
+    static const unsigned ticks[] = {
+        2, 4, 9, 11, 17, 19, 25, 30, 32, 37, 40, 45, 51, 61, 70, 73, 75, 79,
+        86, 95, 97, 100, 102, 104, 107, 109, 113, 115, 120, 123, 125, 127,
+        132, 134, 143, 153, 162, 168
+    };
+    for (unsigned i = 0; i < sizeof(ticks) / sizeof(ticks[0]); ++i) {
+        machine->run.now = machine->run.main.next;
+        gs_main_step(machine);
+        CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+        CHECK(machine->run.main.next == ticks[i]);
+        if (i == 1)
+            CHECK(machine->run.main.sr == 0xfb41);
+        if (i == 8)
+            CHECK(machine->run.main.sr == 0xf841);
+        if (ticks[i] == 86)
+            CHECK(machine->run.main.sr == 0xf893);
+        if (ticks[i] == 109)
+            CHECK(machine->run.main.sr == 0xf844);
+        if (ticks[i] == 115)
+            CHECK(machine->run.main.sr == 0xf842);
+    }
+    CHECK(gs_bus_read(machine, 0x4100) == 0x7c && gs_bus_read(machine, 0x4101) == 0xa5);
+    CHECK(machine->run.main.sr == 0xf894 && machine->run.main.sp == 0x6ffe);
+    CHECK(gs_bus_read(machine, 0x38) == 0);
+    CHECK(machine->run.main.bank[0][0] == 0x80ff);
+    CHECK(machine->run.main.bank[0][1] == UINT32_C(0x44332211));
+    CHECK(machine->run.main.bank[3][0] == UINT32_C(0x00059e06));
+    CHECK(machine->run.main.index[0] == UINT32_C(0x1234abcd));
+    CHECK(machine->run.main.index[2] == UINT32_C(0x1234abcd));
+    CHECK(machine->run.main.halted && machine->run.main.pc == 0x4000 + sizeof(program) - 1);
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 3);
@@ -120,6 +201,7 @@ int main(int argc, char **argv)
     CHECK(gs_reset(machine) == GS_OK);
     CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
     CHECK(frame.ticks == 102485);
+    startup_cpu(machine);
     free(cart);
     cart = read_cart(argv[2], GS_CART_BYTES + 1, &size);
     CHECK(cart);

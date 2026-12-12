@@ -70,7 +70,7 @@ def flash():
 def boot_pair():
     # The cartridge checks for a startup value left in RAM by firmware.
     # An unsupported opcode makes reaching the trap observable to the runner.
-    startup = bytes.fromhex("c1 00 40 21 c9 cc 80 6e 01 01")
+    startup = bytes.fromhex("1d 80 02 20 c1 00 40 21 c9 cc 80 6e 01 01")
     entry = 0x300
     movement = bytes.fromhex(
         "c1 b0 00 21 c9 cc 08 "  # LD A,($00b0); AND A,Right
@@ -82,9 +82,11 @@ def boot_pair():
     cart[0x1c:0x20] = (0x200000 + entry).to_bytes(4, "little")
     cart[0x23] = 0x10
     cart[0x24:0x30] = b"BOOT WITNESS"
+    cart[0x280] = 0x0e    # RET; prove firmware installed a usable stack.
     firmware = bytearray(b"\xff" * 0x10000)
     bootstrap = bytes.fromhex(
-        "60 0d "           # JR F,trap (falls through)
+        "60 12 "           # JR F,trap (falls through)
+        "47 00 6c 00 00 "  # LD XSP,$6c00 before handing off to the cart
         "21 a5 "           # LD A,$a5
         "f1 00 40 41 "     # LD ($4000),A
         "e2 1c 00 20 20 "  # LD XWA,($20001c)

@@ -1,6 +1,7 @@
 #include <libretro.h>
 #include "read-cart.h"
 
+#include <stdarg.h>
 #include <string.h>
 
 #define CHECK(expr) do { if (!(expr)) { \
@@ -13,9 +14,28 @@ static size_t audio_frames;
 static bool allow_format = true, audible;
 static uint32_t overlap;
 static const char *system_directory;
+static unsigned null_video, frame_errors;
+static char first_error[256];
+
+static void log_message(enum retro_log_level level, const char *format, ...)
+{
+    if (level != RETRO_LOG_ERROR || !strstr(format, "frame failed"))
+        return;
+    ++frame_errors;
+    if (frame_errors == 1) {
+        va_list args;
+        va_start(args, format);
+        vsnprintf(first_error, sizeof(first_error), format, args);
+        va_end(args);
+    }
+}
 
 static bool frontend(unsigned command, void *data)
 {
+    if (command == RETRO_ENVIRONMENT_GET_LOG_INTERFACE) {
+        ((struct retro_log_callback *)data)->log = log_message;
+        return true;
+    }
     if (command == RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY) {
         *(const char **)data = system_directory;
         return system_directory != NULL;
@@ -43,7 +63,12 @@ static bool frontend(unsigned command, void *data)
 
 static void draw(const void *data, unsigned width, unsigned height, size_t pitch)
 {
-    CHECK(data && width == WIDTH && height == HEIGHT && pitch == WIDTH * sizeof(uint32_t));
+    CHECK(width == WIDTH && height == HEIGHT && pitch == WIDTH * sizeof(uint32_t));
+    if (!data) {
+        ++null_video;
+        ++video_calls;
+        return;
+    }
     const uint32_t *pixels = data;
     overlap = pixels[32 * WIDTH + 32];
     CHECK(pixels[32 * WIDTH + 48] == UINT32_C(0x0000ff));
@@ -176,6 +201,35 @@ int main(int argc, char **argv)
     system_directory = NULL;
     CHECK(!retro_load_game(&boot_game));
     frame(0x00ff00, 800);
+    CHECK(frame_errors == 0);
+
+    /* An admitted cartridge with an unsupported first instruction reproduces
+       the silent null-frame path without using a retail image. */
+    CHECK(cart[0x40] == 0x47);
+    cart[0x40] = 0x01;
+    CHECK(retro_load_game(&game));
+    size_t before_audio = audio_frames;
+    for (unsigned i = 0; i < 180; ++i)
+        retro_run();
+    CHECK(null_video == 180 && audio_frames == before_audio);
+    CHECK(frame_errors == 1);
+    CHECK(strstr(first_error, "status=7 frame=1 tick=6 cpu=TLCS-900/H pc=0x200040 opcode=0x01"));
+    retro_reset();
+    retro_run();
+    CHECK(frame_errors == 2 && null_video == 181);
+    CHECK(retro_load_game(&game));
+    retro_run();
+    CHECK(frame_errors == 3 && null_video == 182);
+
+    /* Substitute an unsupported Z80 opcode in the guest's RAM bootstrap. */
+    cart[0x40] = 0x47;
+    CHECK(cart[0x49] == 0x31);
+    cart[0x49] = 0x00;
+    frame_errors = 0;
+    CHECK(retro_load_game(&game));
+    retro_run();
+    CHECK(frame_errors == 1 && null_video == 183);
+    CHECK(strstr(first_error, "cpu=Z80 pc=0x000000 opcode=0x00"));
     retro_deinit();
     free(boot);
     free(cart);

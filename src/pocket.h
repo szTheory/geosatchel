@@ -17,7 +17,8 @@ typedef struct {
 } gs_tone;
 
 typedef struct {
-    uint32_t pc, sp, xwa;
+    uint32_t pc, sp;
+    uint32_t bank[4][4], index[3];
     uint16_t sr;
     bool halted;
     uint64_t next;
@@ -35,8 +36,7 @@ typedef struct {
     uint64_t irq_tick;
     uint64_t sound_request_tick;
     uint64_t sound_read_tick;
-    uint32_t reset_pc, irq_pc, fault_pc;
-    uint8_t fault_opcode;
+    uint32_t reset_pc, irq_pc;
     unsigned irq_count;
 } gs_trace;
 
@@ -54,9 +54,10 @@ struct gs_machine {
         gs_sound_cpu sound;
         gs_tone tone;
         gs_trace trace;
+        gs_guest_fault fault;
         uint64_t now;
         uint32_t buttons;
-        bool fault, irq_pending;
+        bool irq_pending;
     } run;
 };
 

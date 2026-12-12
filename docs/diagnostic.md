@@ -66,7 +66,9 @@ still require their own boot qualification.
 The build also generates `geosatchel-boot.bios` and `boot-witness.ngc` in
 the fixtures directory. The original firmware starts at its reset vector,
 sets a value in RAM and reads the entry address from the cartridge header
-before jumping to it. The cartridge checks the startup value and responds
+before jumping to it. It initializes the cartridge stack in work RAM.
+The cartridge calls and returns through that stack, checks the startup
+value and responds
 to A and Right while producing video and audio. The firmware and raw Color
 cartridge admission checks cover image size, the reset and entry addresses,
 and the cartridge mode. Authentic firmware identity and commercial software
@@ -83,6 +85,8 @@ The existing one-file diagnostic still runs from its built-in reset stub.
 
 The boot witness uses the [NGP cartridge header layout](https://fileformats.org/code/firmware/ngp/)
 and the [TLCS-900/H instruction and condition tables](https://github.com/mamedev/mame/tree/6800daf6809eb5527ed9959767535b2f106775f8/src/devices/cpu/tlcs900).
+The initial cartridge stack address follows the [independent NeoPop-based
+boot implementation](https://github.com/libretro/beetle-ngp-libretro/blob/master/mednafen/ngp/TLCS-900h/TLCS900h_registers.c).
 
 On Linux and macOS, the libretro adapter stores modified raw cartridge flash
 in the frontend's save directory. The record binds the original cart digest,
@@ -91,3 +95,17 @@ adapter flushes changes after a completed frame, using a temporary file and
 atomic replacement. A missing save directory setting gives volatile play.
 The SHA-256 implementation is built from the pinned Apache-2.0
 [libfuturo source](https://github.com/szTheory/libfuturo/blob/ee59aae281ff2d21a157c5aa2377197994fec559/src/sha256.c).
+
+## Probing a frame failure
+
+The libretro log reports the first failed frame per load or reset. It
+includes the native status, one-based frame number, guest tick and, for
+a CPU fault, the CPU name, its program counter and the primary opcode.
+
+Build with `-DGS_BUILD_LIBRETRO=ON` and testing enabled. Run
+`build/adapters/libretro/gs-libretro-probe "$SYSTEM_DIRECTORY" "$CART_A" "$CART_B" build/fixtures/boot-witness.ngc`
+to probe 180 calls per cartridge with Boot Witness as the final control.
+Save access is disabled by default. Set `GS_PROBE_SAVE_DIRECTORY` to an
+empty directory to isolate any saves from an existing frontend session.
+The output labels cases by argument order without printing file paths.
+Keep private media and logs out of the source tree.
