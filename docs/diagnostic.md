@@ -108,4 +108,8 @@ to probe 180 calls per cartridge with Boot Witness as the final control.
 Save access is disabled by default. Set `GS_PROBE_SAVE_DIRECTORY` to an
 empty directory to isolate any saves from an existing frontend session.
 The output labels cases by argument order without printing file paths.
+Set `GS_PROBE_CALLS` to choose a run length from 1 through 3600.
+Set `GS_PROBE_CAPTURE_DIRECTORY` to an existing private directory to write
+the final frame for each case as an RGB PPM. The probe exits with an error
+if it cannot capture a requested frame and refuses to overwrite a capture.
 Keep private media and logs out of the source tree.

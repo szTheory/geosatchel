@@ -67,10 +67,33 @@ def flash():
     return cart
 
 
+def interrupt_priority_service():
+    # INTLVSET uses B3 for the level and C3 for the interrupt selector.
+    program = bytearray.fromhex("02 17 03 28 29")  # PUSH SR; LDF 3; PUSH WA,BC
+    for interrupt, (register, high) in enumerate((
+        (0x70, False), (0x71, True), (0x73, False), (0x73, True),
+        (0x74, False), (0x74, True), (0x79, False), (0x79, True),
+        (0x7a, False), (0x7a, True),
+    )):
+        update = bytearray.fromhex("ca cc 07")  # AND B,7
+        if high:
+            update += bytes.fromhex("ca 82") * 4  # ADD B,B; move level to high nibble
+        update += bytes((0xc0, register, 0x21))   # LD A,(register)
+        update += bytes((0xc9, 0xcc, 0x0f if high else 0xf0))
+        update += bytes.fromhex("ca 81")          # ADD A,B; the fields do not overlap
+        update += bytes((0xf0, register, 0x41))   # LD (register),A
+        update += bytes.fromhex("49 48 03 0e")   # POP BC,WA,SR; RET
+        program += bytes((0xcb, 0xcf, interrupt, 0x6e, len(update)))
+        program += update
+    program += bytes.fromhex("49 48 03 0e")       # Unknown interrupt; preserve state
+    return program
+
+
 def boot_pair():
     # The cartridge checks for a startup value left in RAM by firmware.
     # An unsupported opcode makes reaching the trap observable to the runner.
     startup = bytes.fromhex("1d 80 02 20 c1 00 40 21 c9 cc 80 6e 01 01")
+    startup += bytes.fromhex("40 00 02 20 00 f1 cc 6f 60")  # Install INT4 handler.
     entry = 0x300
     movement = bytes.fromhex(
         "c1 b0 00 21 c9 cc 08 "  # LD A,($00b0); AND A,Right
@@ -85,17 +108,52 @@ def boot_pair():
     cart[0x280] = 0x0e    # RET; prove firmware installed a usable stack.
     firmware = bytearray(b"\xff" * 0x10000)
     bootstrap = bytes.fromhex(
-        "60 12 "           # JR F,trap (falls through)
         "47 00 6c 00 00 "  # LD XSP,$6c00 before handing off to the cart
         "21 a5 "           # LD A,$a5
         "f1 00 40 41 "     # LD ($4000),A
+        "40 80 01 ff 00 "  # Default user interrupt handler: RETI
+        "f1 cc 6f 60 "     # INT4 (vertical blank)
+        "f1 d0 6f 60 "     # INT5 (sound CPU)
+    )
+    bootstrap += store(0x6f84, 0x40) + store(0x6f87, 1)  # Cold power-on, English.
+    bootstrap += store(0x6f91, 0x10) + store(0x6f95, 0x10)
+    bootstrap += store(0x8000, 0x80) + store(0x71, 2)
+    bootstrap += bytes.fromhex(
         "e2 1c 00 20 20 "  # LD XWA,($20001c)
         "b0 d8 "           # JP T,(XWA)
-        "01"               # trap
     )
+    bootstrap = bytes((0x60, len(bootstrap))) + bootstrap + b"\x01"  # JR F,trap
     firmware[0x100:0x100 + len(bootstrap)] = bootstrap
+    firmware[0x180] = 0x07
+    for vector, stub, user_vector in ((0xff2c, 0x190, 0xcc), (0xff30, 0x1b0, 0xd0)):
+        # Preserve XWA and the original interrupt stack while transferring
+        # control to the cartridge's user vector. Its handler ends with RETI.
+        dispatch = b"\x38"  # PUSH XWA
+        if vector == 0xff2c:
+            dispatch += bytes.fromhex("c0 b0 21 f1 82 6f 41")  # Refresh BIOS joypad state.
+        dispatch += bytes((0xe1, user_vector, 0x6f, 0x20, 0x38)) + bytes.fromhex(
+            "af 04 20 0f 04 00"  # LD XWA,(XSP+4); RETD 4
+        )
+        firmware[stub:stub + len(dispatch)] = dispatch
+        firmware[vector:vector + 4] = (0xff0000 + stub).to_bytes(4, "little")
+    # CLOCKGEARSET accepts the native full-speed, no-auto-speedup mode.
+    # Trap other requests until the machine models a variable CPU clock.
+    clockgearset = bytes.fromhex(
+        "02 17 03 ca d8 6e 06 cb d8 6e 02 03 0e 03 01"
+    )
+    firmware[0x1e0:0x1e0 + len(clockgearset)] = clockgearset
+    firmware[0xfe04:0xfe08] = (0xff01e0).to_bytes(4, "little")
+    intlvset = interrupt_priority_service()
+    firmware[0x200:0x200 + len(intlvset)] = intlvset
+    firmware[0xfe10:0xfe14] = (0xff0200).to_bytes(4, "little")
+    # GEMODESET supports the native Color mode of this firmware.
+    color_mode = store(0x87f0, 0xaa) + store(0x87e2, 0) + store(0x6f95, 0x10)
+    gemodeset = bytes.fromhex("02 17 03 c9 cf 10")  # PUSH SR; LDF 3; CP A,$10
+    gemodeset += bytes((0x6e, len(color_mode) + 2)) + color_mode
+    gemodeset += bytes.fromhex("03 0e 03 01")  # POP SR; RET or unsupported-mode trap
+    firmware[0x400:0x400 + len(gemodeset)] = gemodeset
+    firmware[0xfe38:0xfe3c] = (0xff0400).to_bytes(4, "little")
     firmware[0xff00:0xff03] = bytes.fromhex("00 01 ff")
-    firmware[0xff2c:0xff30] = bytes.fromhex("00 02 20 00")
     return firmware, cart
 
 
@@ -115,6 +173,7 @@ def progress_pair(cart):
     show = bytes.fromhex("c2 00 81 27 21 c9 cc 01") + bytes((0x6e, len(red))) + red
     irq += show + bytes((0x07,))
     code = bytes.fromhex("47 00 70 00 00") + show  # LD XSP,$7000; show restored value
+    code += bytes.fromhex("40 00 02 20 00 f1 cc 6f 60")  # Install INT4 handler.
     code += store(0x8000, 0x80) + store(0x71, 4) + bytes.fromhex("06 00 05 68 fd")
     cart[0x1c:0x20] = (0x200000 + entry).to_bytes(4, "little")
     cart[entry:entry + len(code)] = code

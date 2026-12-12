@@ -106,6 +106,75 @@ static void flash(gs_machine *machine, const unsigned char *cart, size_t size)
     }
 }
 
+static void sound_timer(gs_machine *machine)
+{
+    static const uint8_t boot[] = {
+        0x31, 0x00, 0x10, 0xed, 0x56,   /* LD SP,$1000; IM 1 */
+        0xfb, 0x3e, 0x2a, 0x76,         /* EI; LD A,$2a; HALT */
+        0xc3, 0x08, 0x00                /* JP back to HALT */
+    };
+    static const uint8_t irq[] = {
+        0x32, 0xf0, 0x00,                /* LD ($f0),A */
+        0x21, 0xf1, 0x00, 0x34,          /* LD HL,$f1; INC (HL) */
+        0xd3, 0x00, 0xfb, 0xed, 0x4d    /* OUT (0),A; EI; RETI */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram + 0x3000, boot, sizeof(boot));
+    memcpy(machine->run.ram + 0x3038, irq, sizeof(irq));
+    machine->run.main.halted = true;
+    gs_bus_write(machine, 0xb9, 0x55);
+    gs_bus_write(machine, 0x25, 0xa0);    /* Clear TO3, toggle on compare. */
+    gs_bus_write(machine, 0x27, 3);
+    gs_bus_write(machine, 0x28, 4);       /* Timer 3 uses T1, every 128 main ticks. */
+    gs_bus_write(machine, 0x20, 0x88);    /* Timer 3 and prescaler run. */
+    gs_frame frame;
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x70f0) == 0x2a);
+    /* Rising edges at ticks 383 + 768*n. The handler must acknowledge
+       each IRQ and restore its stack without a second entry on RETI. */
+    CHECK(gs_bus_read(machine, 0x70f1) == 133);
+    CHECK(machine->run.sound.sp == 0x1000 && machine->run.sound.halted);
+    gs_bus_write(machine, 0x20, 0x80);    /* Stop Timer 3; prescaler still runs. */
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x70f1) == 133);
+
+    /* Queue an edge before EI. The next instruction must finish loading A
+       before the interrupt handler copies it to shared RAM. */
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram + 0x3000, boot, sizeof(boot));
+    memcpy(machine->run.ram + 0x3038, irq, sizeof(irq));
+    machine->run.main.halted = true;
+    gs_bus_write(machine, 0xb9, 0x55);
+    gs_bus_write(machine, 0x25, 0x40);   /* Force TO3 high. */
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x70f0) == 0x2a && gs_bus_read(machine, 0x70f1) == 1);
+}
+
+static void sound_nmi(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    gs_bus_write(machine, 0xb9, 0x55);
+    gs_sound_cpu *cpu = &machine->run.sound;
+    cpu->sp = 0x1000;
+    cpu->iff1 = cpu->iff2 = true;
+    gs_bus_write(machine, 0x7066, 0xed);
+    gs_bus_write(machine, 0x7067, 0x45); /* RETN */
+
+    gs_bus_write(machine, 0xba, 0);
+    gs_sound_step(machine);
+    CHECK(cpu->pc == 0x66 && cpu->next == 22 && !cpu->iff1 && cpu->iff2);
+    gs_bus_write(machine, 0xba, 0);
+    machine->run.now = cpu->next;
+    gs_sound_step(machine);
+    CHECK(cpu->pc == 0x66 && cpu->next == 44 && cpu->sp == 0x0ffc && !cpu->iff1 && cpu->iff2);
+    machine->run.now = cpu->next;
+    gs_sound_step(machine);
+    CHECK(cpu->pc == 0x66 && cpu->next == 72 && cpu->sp == 0x0ffe && cpu->iff1);
+    machine->run.now = cpu->next;
+    gs_sound_step(machine);
+    CHECK(cpu->pc == 0 && cpu->sp == 0x1000 && cpu->iff1 && cpu->iff2);
+}
+
 static void startup_cpu(gs_machine *machine)
 {
     static const uint8_t program[] = {
@@ -187,6 +256,56 @@ static void startup_cpu(gs_machine *machine)
     CHECK(machine->run.main.halted && machine->run.main.pc == 0x4000 + sizeof(program) - 1);
 }
 
+static void block_cpu(gs_machine *machine)
+{
+    static const uint8_t program[] = {
+        0x47, 0x00, 0x6e, 0, 0,       /* LD XSP,$6e00 */
+        0x44, 0x00, 0x41, 0, 0,       /* LD XIX,$4100 */
+        0x45, 0x00, 0x42, 0, 0,       /* LD XIY,$4200 */
+        0x31, 2, 0,                   /* LD BC,2 */
+        0x95, 0x11,                   /* LDIRW (XIX+),(XIY+) */
+        0x44, 0x00, 0x41, 0, 0,       /* LD XIX,$4100 */
+        0x30, 0xbe, 0xba,              /* LD WA,$babe */
+        0x31, 3, 0,                   /* LD BC,3 */
+        0x94, 0x15,                   /* CPIRW WA,(XIX+) */
+        0xd8, 0x2e, 0x24,              /* LDC DMAC1,WA */
+        0x42, 0, 0, 0xa5, 0xa5,       /* LD XDE,$a5a50000 */
+        0xda, 0x2f, 0x24,              /* LDC DE,DMAC1 */
+        0xf5, 0xf1, 0x50,              /* LD (XIX+),WA; step 2 */
+        0xe4, 0xf2, 0x23,              /* LD XHL,(-XIX); step 4 */
+        0x45, 0x00, 0x43, 0, 0,       /* LD XIY,$4300 */
+        0xb5, 0xe0,                   /* CALL F,(XIY) */
+        0xb5, 0xe6,                   /* CALL Z,(XIY) */
+        0x05                          /* HALT */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram, program, sizeof(program));
+    static const uint8_t words[] = {0x34, 0x12, 0xbe, 0xba};
+    memcpy(machine->run.ram + 0x200, words, sizeof(words));
+    gs_bus_write(machine, 0x4300, 0x0e); /* RET */
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    static const unsigned ticks[] = {
+        5, 10, 15, 18, 25, 33, 38, 41, 44, 50, 57, 60, 65, 68, 73, 80,
+        85, 89, 101, 110, 116
+    };
+    for (unsigned i = 0; i < sizeof(ticks) / sizeof(ticks[0]); ++i) {
+        machine->run.now = cpu->next;
+        gs_main_step(machine);
+        CHECK(machine->run.fault.cpu == GS_CPU_NONE && cpu->next == ticks[i]);
+        if (i == 17)
+            CHECK(cpu->sp == 0x6e00);
+        if (i == 18)
+            CHECK(cpu->sp == 0x6dfc && cpu->pc == 0x4300);
+    }
+    CHECK(memcmp(machine->run.ram + 0x100, words, sizeof(words)) == 0);
+    CHECK(cpu->bank[0][1] == 1 && (cpu->sr & 0xff) == 0x46);
+    CHECK(cpu->dma_count[1] == 0xbabe && cpu->dma_count[0] == 0);
+    CHECK(cpu->bank[0][2] == UINT32_C(0xa5a5babe));
+    CHECK(cpu->bank[0][3] == UINT32_C(0xbabebabe) && cpu->index[0] == 0x4102);
+    CHECK(cpu->halted && cpu->sp == 0x6e00 && cpu->pc == 0x4000 + sizeof(program));
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 3);
@@ -202,6 +321,9 @@ int main(int argc, char **argv)
     CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
     CHECK(frame.ticks == 102485);
     startup_cpu(machine);
+    block_cpu(machine);
+    sound_timer(machine);
+    sound_nmi(machine);
     free(cart);
     cart = read_cart(argv[2], GS_CART_BYTES + 1, &size);
     CHECK(cart);

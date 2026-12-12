@@ -224,12 +224,12 @@ int main(int argc, char **argv)
     /* Substitute an unsupported Z80 opcode in the guest's RAM bootstrap. */
     cart[0x40] = 0x47;
     CHECK(cart[0x49] == 0x31);
-    cart[0x49] = 0x00;
+    cart[0x49] = 0xed; /* ED 00 is unassigned. */
     frame_errors = 0;
     CHECK(retro_load_game(&game));
     retro_run();
     CHECK(frame_errors == 1 && null_video == 183);
-    CHECK(strstr(first_error, "cpu=Z80 pc=0x000000 opcode=0x00"));
+    CHECK(strstr(first_error, "cpu=Z80 pc=0x000000 opcode=0xed"));
     retro_deinit();
     free(boot);
     free(cart);

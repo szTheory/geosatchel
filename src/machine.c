@@ -121,11 +121,49 @@ uint8_t gs_bus_read(const gs_machine *machine, uint32_t address)
     return 0xff;
 }
 
+static void timer3_output(gs_machine *machine, bool level)
+{
+    if (level && !machine->run.timer3_output)
+        machine->run.sound.irq = true;
+    machine->run.timer3_output = level;
+}
+
+static void step_timer3(gs_machine *machine)
+{
+    uint8_t run = machine->run.io[0x20];
+    if (!(run & 0x80))
+        return;
+    ++machine->run.timer_prescale;
+    unsigned mode = machine->run.io[0x28];
+    unsigned clock = (mode >> 2) & 3u;
+    if (!(run & 8u) || (mode & 0xc0) || !clock)
+        return;
+    static const unsigned divisor[] = {0, 128, 2048, 32768};
+    if (machine->run.timer_prescale & (divisor[clock] - 1))
+        return;
+    if (++machine->run.timer3_count == machine->run.io[0x27]) {
+        machine->run.timer3_count = 0;
+        if (machine->run.io[0x25] & 0x20)
+            timer3_output(machine, !machine->run.timer3_output);
+    }
+}
+
 void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
 {
     address &= 0xffffff;
     if (address < sizeof(machine->run.io)) {
         switch (address) {
+        case 0x20:
+            if (!(value & 8))
+                machine->run.timer3_count = 0;
+            break;
+        case 0x25:
+            switch (value >> 6) {
+            case 0: timer3_output(machine, !machine->run.timer3_output); break;
+            case 1: timer3_output(machine, true); break;
+            case 2: timer3_output(machine, false); break;
+            }
+            break;
         case 0xb9:
             if (value == 0x55) {
                 machine->run.sound = (gs_sound_cpu){
@@ -191,8 +229,10 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
             machine->run.irq_pending = (machine->run.video[0] & 0x80) != 0;
         }
         gs_main_step(machine);
-        if (machine->run.fault.cpu == GS_CPU_NONE)
+        if (machine->run.fault.cpu == GS_CPU_NONE) {
+            step_timer3(machine);
             gs_sound_step(machine);
+        }
         if (machine->run.fault.cpu != GS_CPU_NONE) {
             frame->ticks = machine->run.now;
             return GS_GUEST_FAULT;

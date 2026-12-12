@@ -24,7 +24,10 @@ int main(int argc, char **argv)
     gs_frame frame;
     CHECK(gs_run_frame(machine, GS_A, &frame) == GS_OK);
     CHECK(gs_bus_read(machine, 0x4000) == 0xa5);
-    CHECK(machine->run.trace.irq_tick == 78280 && machine->run.trace.irq_pc == 0x200200);
+    CHECK(gs_bus_read(machine, 0x6f82) == GS_A);
+    CHECK(gs_bus_read(machine, 0x6f84) == 0x40 && gs_bus_read(machine, 0x6f87) == 1);
+    CHECK(gs_bus_read(machine, 0x6f91) == 0x10 && gs_bus_read(machine, 0x6f95) == 0x10);
+    CHECK(machine->run.trace.irq_tick == 78280 && machine->run.trace.irq_pc == 0xff0190);
     CHECK(frame.ticks == GS_FRAME_TICKS && frame.audio_frames == 800);
     static const uint8_t red[] = {255, 0, 0}, green[] = {0, 255, 0};
     const size_t overlap = 3 * (32 * GS_WIDTH + 32);
@@ -50,6 +53,7 @@ int main(int argc, char **argv)
     CHECK(gs_run_frame(machine, GS_A, &frame) == GS_OK && frame.ticks == 2 * GS_FRAME_TICKS);
     CHECK(memcmp(frame.rgb24 + overlap, green, sizeof(green)) == 0);
     CHECK(gs_run_frame(machine, GS_A | GS_RIGHT, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x6f82) == (GS_A | GS_RIGHT));
     CHECK(gs_run_frame(machine, GS_A | GS_RIGHT, &frame) == GS_OK);
     CHECK(memcmp(frame.rgb24 + overlap, red, sizeof(red)) == 0);
     CHECK(memcmp(frame.rgb24 + overlap + 8 * 3, green, sizeof(green)) == 0);

@@ -19,15 +19,16 @@ typedef struct {
 typedef struct {
     uint32_t pc, sp;
     uint32_t bank[4][4], index[3];
+    uint16_t dma_count[4];
     uint16_t sr;
     bool halted;
     uint64_t next;
 } gs_main_cpu;
 
 typedef struct {
-    uint16_t pc, sp;
-    uint8_t a;
-    bool enabled, halted, nmi;
+    uint16_t pc, sp, ix, iy;
+    uint8_t gpr[8], flags, a_alt, flags_alt, interrupt_mode;
+    bool enabled, halted, nmi, irq, iff1, iff2, ei_delay;
     uint64_t next;
 } gs_sound_cpu;
 
@@ -57,7 +58,10 @@ struct gs_machine {
         gs_guest_fault fault;
         uint64_t now;
         uint32_t buttons;
-        bool irq_pending;
+        uint16_t timer_prescale;
+        uint8_t timer3_count;
+        bool timer3_output;
+        bool irq_pending, sound_irq_pending;
     } run;
 };
 
