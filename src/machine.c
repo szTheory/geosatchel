@@ -335,6 +335,12 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
             machine->run.irq_pending = (machine->run.video[0] & 0x80) != 0;
         }
         step_adc(machine);
+        /* A requested power-on waits until the firmware is ready for it. */
+        if (machine->run.power_on_requested && machine->run.main.halted &&
+            (machine->run.io[0xb3] & 4u)) {
+            machine->run.power_on_requested = false;
+            machine->run.power_nmi_pending = true;
+        }
         gs_main_step(machine);
         if (machine->run.fault.cpu == GS_CPU_NONE) {
             step_timers(machine);
@@ -345,6 +351,8 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
             return GS_GUEST_FAULT;
         }
         ++machine->run.now;
+        if (machine->run.now % GS_CLOCK == 0)
+            gs_clock_tick(machine);
         if (machine->run.now % PSG_TICKS == 0)
             gs_psg_step(machine);
         if (machine->run.now % SAMPLE_TICKS == 0) {

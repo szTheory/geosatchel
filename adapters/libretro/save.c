@@ -96,6 +96,43 @@ bool gs_save_open(gs_save *save, const char *directory, gs_machine *machine,
     return restore(save, machine);
 }
 
+/* Writes beside the target and renames over it, so a reader never sees half. */
+static bool replace_file(const char *path, const char *directory,
+                         const void *header, size_t header_bytes,
+                         const void *payload, size_t bytes)
+{
+    static const char suffix[] = ".tmp.XXXXXX";
+    size_t length = strlen(path);
+    if (length > SIZE_MAX - sizeof(suffix))
+        return false;
+    char *temp = malloc(length + sizeof(suffix));
+    if (!temp)
+        return false;
+    memcpy(temp, path, length);
+    memcpy(temp + length, suffix, sizeof(suffix));
+    int dir = open(directory, O_RDONLY | O_DIRECTORY);
+    int fd = dir < 0 ? -1 : mkstemp(temp);
+    FILE *file = fd < 0 ? NULL : fdopen(fd, "wb");
+    bool ready = false;
+    if (file) {
+        ready = fwrite(header, 1, header_bytes, file) == header_bytes &&
+                fwrite(payload, 1, bytes, file) == bytes &&
+                fflush(file) == 0 && fsync(fd) == 0;
+        if (fclose(file))
+            ready = false;
+    } else if (fd >= 0) {
+        close(fd);
+    }
+    bool published = ready && rename(temp, path) == 0;
+    if (fd >= 0 && !published)
+        unlink(temp);
+    bool durable = published && fsync(dir) == 0;
+    if (dir >= 0)
+        close(dir);
+    free(temp);
+    return durable;
+}
+
 bool gs_save_flush(const gs_save *save, gs_machine *machine)
 {
     if (!save->path || !gs_flash_changed(machine))
@@ -108,38 +145,10 @@ bool gs_save_flush(const gs_save *save, gs_machine *machine)
     if (bytes != save->bytes ||
         !lf_sha256_bytes(payload, bytes, header + PREFIX_BYTES + DIGEST_BYTES))
         return false;
-    static const char suffix[] = ".tmp.XXXXXX";
-    size_t length = strlen(save->path);
-    if (length > SIZE_MAX - sizeof(suffix))
+    if (!replace_file(save->path, save->directory, header, sizeof(header), payload, bytes))
         return false;
-    char *temp = malloc(length + sizeof(suffix));
-    if (!temp)
-        return false;
-    memcpy(temp, save->path, length);
-    memcpy(temp + length, suffix, sizeof(suffix));
-    int dir = open(save->directory, O_RDONLY | O_DIRECTORY);
-    int fd = dir < 0 ? -1 : mkstemp(temp);
-    FILE *file = fd < 0 ? NULL : fdopen(fd, "wb");
-    bool ready = false;
-    if (file) {
-        ready = fwrite(header, 1, sizeof(header), file) == sizeof(header) &&
-                fwrite(payload, 1, bytes, file) == bytes &&
-                fflush(file) == 0 && fsync(fd) == 0;
-        if (fclose(file))
-            ready = false;
-    } else if (fd >= 0) {
-        close(fd);
-    }
-    bool published = ready && rename(temp, save->path) == 0;
-    if (fd >= 0 && !published)
-        unlink(temp);
-    bool durable = published && fsync(dir) == 0;
-    if (dir >= 0)
-        close(dir);
-    free(temp);
-    if (durable)
-        gs_flash_mark_saved(machine);
-    return durable;
+    gs_flash_mark_saved(machine);
+    return true;
 }
 
 void gs_save_close(gs_save *save)
@@ -147,4 +156,77 @@ void gs_save_close(gs_save *save)
     free(save->directory);
     free(save->path);
     *save = (gs_save){0};
+}
+
+static const uint8_t console_signature[8] = {'G', 'S', 'C', 'F', 1};
+enum { CONSOLE_HEADER = sizeof(console_signature) + 2 * DIGEST_BYTES };
+
+bool gs_console_open(gs_console_file *console, const char *directory,
+                     const uint8_t *firmware, size_t bytes)
+{
+    if (!directory || !*directory)
+        return true;
+    static const char name[] = "/geosatchel-console.gsc";
+    size_t length = strlen(directory);
+    if (length > SIZE_MAX - sizeof(name) || !lf_sha256_bytes(firmware, bytes, console->firmware))
+        return false;
+    console->path = malloc(length + sizeof(name));
+    console->directory = strdup(directory);
+    if (!console->path || !console->directory) {
+        gs_console_close(console);
+        return false;
+    }
+    memcpy(console->path, directory, length);
+    memcpy(console->path + length, name, sizeof(name));
+    return true;
+}
+
+gs_console_read gs_console_load(const gs_console_file *console,
+                                uint8_t state[GS_CONSOLE_BYTES])
+{
+    if (!console->path)
+        return GS_CONSOLE_ABSENT;
+    int fd = open(console->path, O_RDONLY | O_NONBLOCK);
+    if (fd < 0)
+        return errno == ENOENT ? GS_CONSOLE_ABSENT : GS_CONSOLE_REFUSED;
+    struct stat info;
+    FILE *file = NULL;
+    if (!fstat(fd, &info) && S_ISREG(info.st_mode) &&
+        info.st_size == CONSOLE_HEADER + GS_CONSOLE_BYTES)
+        file = fdopen(fd, "rb");
+    if (!file) {
+        close(fd);
+        return GS_CONSOLE_REFUSED;
+    }
+    uint8_t header[CONSOLE_HEADER], digest[DIGEST_BYTES];
+    bool valid = fread(header, 1, sizeof(header), file) == sizeof(header) &&
+                 memcmp(header, console_signature, sizeof(console_signature)) == 0 &&
+                 memcmp(header + sizeof(console_signature), console->firmware, DIGEST_BYTES) == 0 &&
+                 fread(state, 1, GS_CONSOLE_BYTES, file) == GS_CONSOLE_BYTES &&
+                 lf_sha256_bytes(state, GS_CONSOLE_BYTES, digest) &&
+                 memcmp(header + sizeof(console_signature) + DIGEST_BYTES, digest, DIGEST_BYTES) == 0;
+    if (fclose(file))
+        valid = false;
+    return valid ? GS_CONSOLE_READ : GS_CONSOLE_REFUSED;
+}
+
+bool gs_console_store(const gs_console_file *console,
+                      const uint8_t state[GS_CONSOLE_BYTES])
+{
+    if (!console->path)
+        return true;
+    uint8_t header[CONSOLE_HEADER];
+    memcpy(header, console_signature, sizeof(console_signature));
+    memcpy(header + sizeof(console_signature), console->firmware, DIGEST_BYTES);
+    return lf_sha256_bytes(state, GS_CONSOLE_BYTES,
+                           header + sizeof(console_signature) + DIGEST_BYTES) &&
+           replace_file(console->path, console->directory, header, sizeof(header),
+                        state, GS_CONSOLE_BYTES);
+}
+
+void gs_console_close(gs_console_file *console)
+{
+    free(console->directory);
+    free(console->path);
+    *console = (gs_console_file){0};
 }

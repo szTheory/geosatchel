@@ -56,12 +56,13 @@ static bool frontend(unsigned command, void *data)
             ++descriptors;
             ++input;
             CHECK(descriptors <= 8);
-            if (input->id == RETRO_DEVICE_ID_JOYPAD_SELECT)
+            if (input->id == RETRO_DEVICE_ID_JOYPAD_R3)
                 CHECK(!strcmp(input->description, "Power"));
             if (input->id == RETRO_DEVICE_ID_JOYPAD_START)
                 CHECK(!strcmp(input->description, "Option"));
         }
-        CHECK(descriptors == 8 && (described & (1u << RETRO_DEVICE_ID_JOYPAD_SELECT)));
+        CHECK(descriptors == 8 && (described & (1u << RETRO_DEVICE_ID_JOYPAD_R3)));
+        CHECK(!(described & (1u << RETRO_DEVICE_ID_JOYPAD_SELECT)));
         return true;
     }
     return false;
@@ -119,6 +120,24 @@ static void frame(uint32_t expected_color, size_t expected_audio)
     CHECK(overlap == expected_color && audio_frames == old_audio_frames + expected_audio);
 }
 
+/* Start is guest Option, but Start with Select is the frontend's quit chord.
+   Returns how many frames showed the guest seeing Option. */
+static unsigned option_frames(const struct retro_game_info *game, unsigned start_frames,
+                              unsigned select_from)
+{
+    CHECK(retro_load_game(game));
+    unsigned seen = 0;
+    for (unsigned i = 1; i <= 40; ++i) {
+        inputs = i <= start_frames ? 1u << RETRO_DEVICE_ID_JOYPAD_START : 0;
+        if (select_from && i >= select_from && i <= start_frames)
+            inputs |= 1u << RETRO_DEVICE_ID_JOYPAD_SELECT;
+        retro_run();
+        seen += overlap == 0x00ff00;
+    }
+    retro_unload_game();
+    return seen;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 4);
@@ -165,7 +184,7 @@ int main(int argc, char **argv)
     static const unsigned ids[] = {
         RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
         RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT,
-        RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_START
+        RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_B
     };
     static const unsigned char irq_head[] = {0xc1, 0xb0, 0, 0x21, 0xc9, 0xcc, 0x10};
     CHECK(memcmp(cart + 0x200, irq_head, sizeof(irq_head)) == 0);
@@ -181,6 +200,12 @@ int main(int argc, char **argv)
         CHECK(reads & (1u << ids[bit]));
         retro_unload_game();
     }
+    cart[0x206] = 0x40;
+    CHECK(option_frames(&game, 30, 0) > 0);  /* held */
+    CHECK(option_frames(&game, 2, 0) > 0);   /* a short tap still arrives */
+    CHECK(option_frames(&game, 30, 1) == 0); /* quit chord pressed together */
+    CHECK(option_frames(&game, 30, 4) == 0); /* Menu first, then View */
+    CHECK(option_frames(&game, 4, 3) == 0);  /* and released again */
     cart[0x206] = 0x10;
     inputs = 1u << RETRO_DEVICE_ID_JOYPAD_A;
     CHECK(retro_load_game(&game));

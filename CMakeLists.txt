@@ -14,7 +14,7 @@ function(gs_c_target target)
     endif()
 endfunction()
 
-add_library(geosatchel-objects OBJECT src/machine.c src/tlcs900h.c src/k2ge.c src/sound.c src/z80.c src/psg.c src/flash.c)
+add_library(geosatchel-objects OBJECT src/machine.c src/tlcs900h.c src/k2ge.c src/sound.c src/z80.c src/psg.c src/console.c src/flash.c)
 target_include_directories(geosatchel-objects PRIVATE include)
 set_target_properties(geosatchel-objects PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 gs_c_target(geosatchel-objects)

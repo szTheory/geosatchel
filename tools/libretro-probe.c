@@ -14,7 +14,8 @@ static const struct {
     {"a", RETRO_DEVICE_ID_JOYPAD_A}, {"b", RETRO_DEVICE_ID_JOYPAD_B},
     {"up", RETRO_DEVICE_ID_JOYPAD_UP}, {"down", RETRO_DEVICE_ID_JOYPAD_DOWN},
     {"left", RETRO_DEVICE_ID_JOYPAD_LEFT}, {"right", RETRO_DEVICE_ID_JOYPAD_RIGHT},
-    {"option", RETRO_DEVICE_ID_JOYPAD_START}, {"power", RETRO_DEVICE_ID_JOYPAD_SELECT}
+    {"option", RETRO_DEVICE_ID_JOYPAD_START}, {"power", RETRO_DEVICE_ID_JOYPAD_R3},
+    {"select", RETRO_DEVICE_ID_JOYPAD_SELECT}
 };
 static uint16_t input_frames[MAX_CALLS + 1];
 static FILE *audio_file;
@@ -34,9 +35,41 @@ static void log_message(enum retro_log_level level, const char *format, ...)
     va_end(args);
 }
 
+/* GS_PROBE_VARIABLES overrides these. Runs stay deterministic by default: a
+   fixed clock, no remembered console, and no automatic power-on when the run
+   presses Power itself. */
+static const char *variables;
+static const char *variable(const char *key)
+{
+    static char value[32];
+    size_t length = strlen(key);
+    for (const char *s = variables; s && *s;) {
+        size_t item = strcspn(s, ",");
+        if (item > length && item - length - 1 < sizeof(value) && s[length] == '=' &&
+            !strncmp(s, key, length)) {
+            memcpy(value, s + length + 1, item - length - 1);
+            value[item - length - 1] = '\0';
+            return value;
+        }
+        s += item + (s[item] == ',');
+    }
+    if (!strcmp(key, "geosatchel_clock"))
+        return "fixed";
+    if (!strcmp(key, "geosatchel_console_memory"))
+        return "disabled";
+    if (!strcmp(key, "geosatchel_auto_power") && getenv("GS_PROBE_POWER_AT"))
+        return "disabled";
+    return NULL;
+}
+
 static bool environment(unsigned command, void *data)
 {
     switch (command) {
+    case RETRO_ENVIRONMENT_GET_VARIABLE: {
+        struct retro_variable *request = data;
+        request->value = variable(request->key);
+        return request->value != NULL;
+    }
     case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
         *(const char **)data = system_directory;
         return true;
@@ -124,7 +157,7 @@ static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id
 {
     if (port != 0 || device != RETRO_DEVICE_JOYPAD || index != 0)
         return 0;
-    if (id == RETRO_DEVICE_ID_JOYPAD_SELECT && frame_number == power_at)
+    if (id == RETRO_DEVICE_ID_JOYPAD_R3 && frame_number == power_at)
         return 1;
     if (id == RETRO_DEVICE_ID_JOYPAD_START &&
         frame_number >= option_first && frame_number <= option_last)
@@ -169,6 +202,7 @@ int main(int argc, char **argv)
     system_directory = argv[1];
     save_directory = getenv("GS_PROBE_SAVE_DIRECTORY");
     capture_directory = getenv("GS_PROBE_CAPTURE_DIRECTORY");
+    variables = getenv("GS_PROBE_VARIABLES");
     if (capture_directory && !capture_directory[0]) {
         fputs("GS_PROBE_CAPTURE_DIRECTORY must name an existing directory.\n", stderr);
         return 2;

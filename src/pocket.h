@@ -64,7 +64,7 @@ struct gs_machine {
         uint16_t timer_prescale;
         uint8_t timer01_count[2], timer3_count;
         bool timer3_output;
-        bool irq_pending, sound_irq_pending, power_nmi_pending;
+        bool irq_pending, sound_irq_pending, power_nmi_pending, power_on_requested;
     } run;
 };
 
@@ -78,6 +78,7 @@ void gs_sound_step(gs_machine *machine);
 uint8_t gs_sound_read(gs_machine *machine, uint16_t address);
 void gs_sound_write(gs_machine *machine, uint16_t address, uint8_t value);
 void gs_sound_port_write(gs_machine *machine);
+void gs_clock_tick(gs_machine *machine);
 void gs_draw_line(gs_machine *machine, unsigned line);
 void gs_psg_reset(gs_machine *machine);
 void gs_psg_write(gs_machine *machine, unsigned side, uint8_t data);

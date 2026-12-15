@@ -44,6 +44,12 @@ if(BUILD_TESTING)
 endif()
 
 if(BUILD_TESTING AND UNIX)
+    add_executable(gs-console-file-test "${PROJECT_SOURCE_DIR}/tests/console-file.c"
+        save.c "${retro_include}/sha256.c")
+    target_include_directories(gs-console-file-test PRIVATE "${retro_include}" "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(gs-console-file-test PRIVATE geosatchel)
+    gs_c_target(gs-console-file-test)
+    add_test(NAME console-file COMMAND gs-console-file-test)
     add_executable(gs-libretro-save-test "${PROJECT_SOURCE_DIR}/tests/libretro-save.c")
     target_include_directories(gs-libretro-save-test PRIVATE "${retro_include}"
         "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")

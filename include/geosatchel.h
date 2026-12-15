@@ -17,7 +17,10 @@ enum {
     GS_CART_16MBIT_BYTES = 2 * 1024 * 1024,
     GS_CART_32MBIT_BYTES = 4 * 1024 * 1024, /* two 16 Mbit chips */
     GS_CART_MAX_BYTES = GS_CART_32MBIT_BYTES,
-    GS_FIRMWARE_BYTES = 64 * 1024
+    GS_FIRMWARE_BYTES = 64 * 1024,
+    GS_CONSOLE_VERSION = 1,
+    GS_CONSOLE_BYTES = 16739, /* a saved powered-off console, version 1 */
+    GS_POWER_OFF_FRAMES = 600
 };
 
 enum gs_button {
@@ -28,8 +31,15 @@ enum gs_button {
 typedef enum {
     GS_OK, GS_INVALID_ARGUMENT, GS_TRUNCATED_CART, GS_UNSUPPORTED_GEOMETRY,
     GS_WRONG_PROFILE, GS_MALFORMED_CART, GS_NO_CART, GS_GUEST_FAULT,
-    GS_NO_FIRMWARE, GS_MALFORMED_FIRMWARE
+    GS_NO_FIRMWARE, GS_MALFORMED_FIRMWARE, GS_STILL_POWERED, GS_BAD_CONSOLE_STATE
 } gs_status;
+
+typedef enum { GS_LANGUAGE_JAPANESE, GS_LANGUAGE_ENGLISH } gs_language;
+
+typedef struct {
+    uint16_t year; /* 1990 to 2089 */
+    uint8_t month, day, hour, minute, second;
+} gs_clock;
 
 typedef struct gs_machine gs_machine;
 
@@ -64,6 +74,18 @@ const uint8_t *gs_flash_image(const gs_machine *machine, size_t *bytes);
 gs_status gs_flash_restore(gs_machine *machine, const void *image, size_t bytes);
 bool gs_flash_changed(const gs_machine *machine);
 void gs_flash_mark_saved(gs_machine *machine);
+/* The console's battery-backed state is separate from cartridge flash. After a
+   load, restore a saved console and ask for power; the firmware then starts the
+   cartridge without its first-time setup. To save one, power off and serialize
+   GS_CONSOLE_BYTES. A rejected restore leaves the session untouched. */
+void gs_power_on(gs_machine *machine);
+gs_status gs_power_off(gs_machine *machine);
+bool gs_is_powered_off(const gs_machine *machine);
+gs_status gs_console_save(const gs_machine *machine, void *state, size_t bytes);
+gs_status gs_console_restore(gs_machine *machine, const void *state, size_t bytes);
+/* The clock advances with emulated time from whatever the host sets. */
+gs_status gs_set_clock(gs_machine *machine, const gs_clock *clock);
+gs_status gs_set_language(gs_machine *machine, gs_language language);
 /* Runs at most one frame. Output spans are borrowed until the next operation.
    On GS_GUEST_FAULT, ticks is the stop position and output spans are empty. */
 gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame);

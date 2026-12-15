@@ -1111,6 +1111,91 @@ static void sound_chip(gs_machine *machine)
     CHECK(stereo[1] == 128 * 96);
 }
 
+/* A console saved while off resumes in another machine; anything else is
+   refused without touching the session. */
+static void console_state(gs_machine *machine)
+{
+    static uint8_t state[GS_CONSOLE_BYTES], again[GS_CONSOLE_BYTES];
+    CHECK(gs_reset(machine) == GS_OK);
+    CHECK(!gs_is_powered_off(machine));
+    CHECK(gs_console_save(machine, state, sizeof(state)) == GS_STILL_POWERED);
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->halted = true;
+    cpu->pc = 0xff1128;
+    cpu->sp = 0x6c00;
+    cpu->sr = 0xdb91;
+    cpu->alternate_flags = 0x5a;
+    cpu->bank[3][2] = UINT32_C(0x89abcdef);
+    cpu->dma_mode[3] = 0x10;
+    machine->run.ram[0x2f87] = 1;
+    machine->run.ram[0x3fff] = 0x77;
+    machine->run.io[0xb8] = machine->run.io[0xb9] = 0xaa;
+    CHECK(gs_is_powered_off(machine));
+    CHECK(gs_console_save(machine, state, sizeof(state) - 1) == GS_INVALID_ARGUMENT);
+    CHECK(gs_console_save(machine, state, sizeof(state)) == GS_OK);
+
+    CHECK(gs_reset(machine) == GS_OK);
+    for (unsigned bad = 0; bad < 4; ++bad) {
+        memcpy(again, state, sizeof(state));
+        if (bad == 0)
+            again[0] ^= 1;
+        else if (bad == 1)
+            again[4] = GS_CONSOLE_VERSION + 1;
+        else if (bad == 2)
+            again[8 + 0x4000 + 0xb8] = 0x55; /* not standby */
+        uint32_t pc = cpu->pc;
+        CHECK(gs_console_restore(machine, again, sizeof(again) - (bad == 3)) ==
+              GS_BAD_CONSOLE_STATE);
+        CHECK(cpu->pc == pc && machine->run.ram[0x3fff] == 0 && !cpu->halted);
+    }
+    CHECK(gs_console_restore(machine, state, sizeof(state)) == GS_OK);
+    CHECK(cpu->halted && cpu->pc == 0xff1128 && cpu->sp == 0x6c00 && cpu->sr == 0xdb91);
+    CHECK(cpu->alternate_flags == 0x5a && cpu->bank[3][2] == UINT32_C(0x89abcdef));
+    CHECK(cpu->dma_mode[3] == 0x10 && machine->run.ram[0x3fff] == 0x77);
+    CHECK(gs_console_save(machine, again, sizeof(again)) == GS_OK);
+    CHECK(memcmp(state, again, sizeof(state)) == 0);
+    CHECK(gs_set_language(machine, GS_LANGUAGE_JAPANESE) == GS_OK);
+    CHECK(machine->run.ram[0x2f87] == 0);
+    CHECK(gs_set_language(machine, (gs_language)2) == GS_INVALID_ARGUMENT);
+}
+
+static void power_off_moves_a_stack_out_of_the_firmware_tables(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    machine->run.main.sp = 0x6010;
+    machine->run.ram[0x2010] = 0xab;
+    CHECK(gs_power_off(machine) != GS_OK); /* no firmware to obey */
+    CHECK(machine->run.ram[0x1f00] == 0xab);
+}
+
+static void real_time_clock(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    const uint8_t *io = machine->run.io;
+    gs_clock clock = {1999, 1, 1, 0, 0, 0};
+    CHECK(gs_set_clock(machine, &clock) == GS_OK);
+    static const uint8_t friday[] = {0x99, 0x01, 0x01, 0x00, 0x00, 0x00, 0x35};
+    CHECK(memcmp(io + 0x91, friday, sizeof(friday)) == 0);
+    /* The last second of a leap February carries into March. */
+    clock = (gs_clock){2024, 2, 29, 23, 59, 59};
+    CHECK(gs_set_clock(machine, &clock) == GS_OK);
+    gs_clock_tick(machine);
+    static const uint8_t march[] = {0x24, 0x03, 0x01, 0x00, 0x00, 0x00, 0x05};
+    CHECK(memcmp(io + 0x91, march, sizeof(march)) == 0);
+    clock = (gs_clock){1999, 12, 31, 23, 59, 59};
+    CHECK(gs_set_clock(machine, &clock) == GS_OK);
+    gs_clock_tick(machine);
+    static const uint8_t millennium[] = {0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x06};
+    CHECK(memcmp(io + 0x91, millennium, sizeof(millennium)) == 0);
+    static const gs_clock refused[] = {
+        {1989, 1, 1, 0, 0, 0}, {2090, 1, 1, 0, 0, 0}, {2023, 2, 29, 0, 0, 0},
+        {2023, 13, 1, 0, 0, 0}, {2023, 1, 0, 0, 0, 0}, {2023, 1, 1, 24, 0, 0},
+    };
+    for (unsigned i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+        CHECK(gs_set_clock(machine, &refused[i]) == GS_INVALID_ARGUMENT);
+    CHECK(memcmp(io + 0x91, millennium, sizeof(millennium)) == 0);
+}
+
 /* Games poll the scanline register to find vblank, which starts at line 152. */
 static void raster_line(gs_machine *machine)
 {
@@ -1203,6 +1288,9 @@ int main(int argc, char **argv)
     raster_line(machine);
     sound_cpu_groups(machine);
     sound_chip(machine);
+    console_state(machine);
+    real_time_clock(machine);
+    power_off_moves_a_stack_out_of_the_firmware_tables(machine);
     color_compatibility_palette(machine);
     power_and_battery(machine);
     sound_load_word(machine);

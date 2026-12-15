@@ -56,17 +56,50 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
 ## libretro diagnostic
 
 Configure with `-DGS_BUILD_LIBRETRO=ON` to build the shared core. It
-negotiates XRGB8888 video, uses the machine's frame and audio rates, and
-maps Option to RetroPad Start and the power switch to RetroPad Select. Do not
-use Select as the frontend hotkey modifier or enable a Start+Select quit
-combination for this core. A core override can scope both:
+negotiates XRGB8888 video and uses the machine's frame and audio rates.
+The pad maps to the console as follows:
+
+| RetroPad | Pocket | Note |
+| --- | --- | --- |
+| D-pad, A, B | stick, A, B | |
+| Start | Option | registers after 6 frames; a shorter tap arrives on release |
+| Select | nothing | pressed with Start it suppresses both Option and Power |
+| R3 | Power | change or disable with the core option |
+
+The delay lets the frontend use Start+Select as its quit chord without the
+game seeing either button. A core override can enable that chord:
 
 ```
-input_enable_hotkey_btn = "7"        # left stick click, SDL2 numbering
-input_exit_emulator_btn = "6"        # with the modifier: quit
-input_reset_btn = "nul"
-input_quit_gamepad_combo = "0"
+input_quit_gamepad_combo = "4"       # Start+Select
+quit_press_twice = "false"
 ```
+
+### Core options
+
+| Key | Values (first is the default) |
+| --- | --- |
+| `geosatchel_console_memory` | `enabled`, `disabled` |
+| `geosatchel_auto_power` | `enabled`, `disabled` |
+| `geosatchel_clock` | `host`, `fixed` (1999-01-01 00:00) |
+| `geosatchel_language` | `firmware`, `english`, `japanese` |
+| `geosatchel_power_button` | `r3`, `l3`, `r2`, `l2`, `r`, `l`, `select`, `disabled` |
+
+Options take effect when content loads. The language option applies to a
+console that has already been set up.
+
+### Console settings
+
+With separately loaded firmware the console keeps its settings and clock
+across cartridges, apart from cartridge saves. On quit the core switches the
+console off, as an owner would, and writes `geosatchel-console.gsc` to the
+save directory. The next launch restores it and switches it on, so the
+firmware skips first-time setup. Every cartridge that shares a save directory
+shares one console. The file is checksummed, bound to the firmware that wrote
+it and replaced atomically; a file that fails those checks is left alone and
+the console starts from setup. It is not rewritten if the console cannot
+power off, for instance after a guest fault. Deleting it, or disabling
+`geosatchel_console_memory`, returns to setup.
+
 The harness exercises the authored
 cartridge through the shared ABI. Stock firmware and retail cartridges
 still require their own boot qualification.
@@ -122,9 +155,12 @@ Set `GS_PROBE_OPTION_RANGE=FIRST:LAST` to hold Option on those one-based
 calls, including both endpoints. Set `GS_PROBE_POWER_AT` to hold Power
 on one call and release it on the next. Set `GS_PROBE_INPUT` to
 comma-separated `FIRST:LAST:BUTTON` ranges for `a`, `b`, `up`, `down`,
-`left`, `right`, `option` or `power`. Ranges include both endpoints and can
+`left`, `right`, `option`, `power` or `select`. Ranges include both endpoints and can
 overlap to hold multiple buttons. Omit the input settings for a run
 with no buttons pressed.
+The probe fixes the clock, forgets the console and, when
+`GS_PROBE_POWER_AT` is set, leaves power-on to the run, so results repeat.
+`GS_PROBE_VARIABLES=key=value,...` overrides any core option.
 Set `GS_PROBE_CAPTURE_DIRECTORY` to an existing private directory to write
 the final frame for each case as an RGB PPM. The probe exits with an error
 if it cannot capture a requested frame and refuses to overwrite a capture.
