@@ -90,7 +90,7 @@ static void sample(int16_t left, int16_t right)
 
 static size_t batch(const int16_t *data, size_t frames)
 {
-    CHECK(data && (frames == 800 || frames == 801));
+    CHECK(data && (frames == 611 || frames == 800 || frames == 801));
     for (size_t i = 0; i < frames; ++i)
         sample(data[i * 2], data[i * 2 + 1]);
     ++audio_calls;
@@ -164,17 +164,21 @@ int main(int argc, char **argv)
     struct retro_game_info short_game = {.data = cart, .size = size - 1};
     CHECK(!retro_load_game(&short_game) && !format_calls);
     CHECK(retro_load_game(&game) && format_calls == 1);
-    frame(0xff0000, 800);
-    CHECK(audible && audio_calls == 1);
+    /* The first call after a load ends before the first vblank, so it is the
+       short one: 611 samples. A button held from the start is then read at
+       the vblank that opens the next call and shows in it. */
+    frame(0xff0000, 611);
+    CHECK(audio_calls == 1); /* nothing sounds before the first vblank */
     CHECK(!retro_load_game(&short_game) && format_calls == 1);
     allow_format = false;
     CHECK(!retro_load_game(&game) && format_calls == 2);
     allow_format = true;
     inputs = 1u << RETRO_DEVICE_ID_JOYPAD_A;
-    frame(0xff0000, 801);
+    frame(0x00ff00, 801);
+    CHECK(audible);
     frame(0x00ff00, 800);
     retro_reset();
-    frame(0xff0000, 800);
+    frame(0xff0000, 611);
     retro_unload_game();
     unsigned previous_frame = video_calls;
     retro_run();
@@ -195,7 +199,7 @@ int main(int argc, char **argv)
             inputs = (1u << RETRO_DEVICE_ID_JOYPAD_UP) | (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT);
         CHECK(retro_load_game(&game));
         reads = 0;
-        frame(0xff0000, 800);
+        frame(0xff0000, 611);
         frame(0x00ff00, 801);
         CHECK(reads & (1u << ids[bit]));
         retro_unload_game();
@@ -214,7 +218,7 @@ int main(int argc, char **argv)
     retro_set_audio_sample_batch(NULL);
     unsigned batches = audio_calls;
     reads = 0;
-    frame(0xff0000, 800);
+    frame(0xff0000, 611);
     frame(0xff0000, 801);
     CHECK(reads == 0 && audio_calls == batches);
 
@@ -227,7 +231,7 @@ int main(int argc, char **argv)
     system_directory = argv[3];
     CHECK(retro_load_game(&boot_game));
     retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
-    frame(0xff0000, 800);
+    frame(0xff0000, 611);
     frame(0x00ff00, 801);
     system_directory = NULL;
     CHECK(!retro_load_game(&boot_game));

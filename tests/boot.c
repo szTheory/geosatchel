@@ -22,16 +22,20 @@ int main(int argc, char **argv)
     firmware[0x102] = 0x01;
     cart[0x300] = 0x01;
     gs_frame frame;
+    static const uint8_t red[] = {255, 0, 0}, green[] = {0, 255, 0};
+    const size_t overlap = 3 * (32 * GS_WIDTH + 32);
+    /* The first call ends before the first vblank; the second opens with it,
+       so the button held since the start is already read in the second. */
+    CHECK(gs_run_frame(machine, GS_A, &frame) == GS_OK && frame.ticks == 78280);
+    CHECK(memcmp(frame.rgb24 + overlap, red, sizeof(red)) == 0);
     CHECK(gs_run_frame(machine, GS_A, &frame) == GS_OK);
     CHECK(gs_bus_read(machine, 0x4000) == 0xa5);
     CHECK(gs_bus_read(machine, 0x6f82) == GS_A);
     CHECK(gs_bus_read(machine, 0x6f84) == 0x40 && gs_bus_read(machine, 0x6f87) == 1);
     CHECK(gs_bus_read(machine, 0x6f91) == 0x10 && gs_bus_read(machine, 0x6f95) == 0x10);
     CHECK(machine->run.trace.irq_tick == 78280 && machine->run.trace.irq_pc == 0xff0190);
-    CHECK(frame.ticks == GS_FRAME_TICKS && frame.audio_frames == 800);
-    static const uint8_t red[] = {255, 0, 0}, green[] = {0, 255, 0};
-    const size_t overlap = 3 * (32 * GS_WIDTH + 32);
-    CHECK(memcmp(frame.rgb24 + overlap, red, sizeof(red)) == 0);
+    CHECK(frame.ticks == 78280 + GS_FRAME_TICKS && frame.audio_frames == 801);
+    CHECK(memcmp(frame.rgb24 + overlap, green, sizeof(green)) == 0);
 
     CHECK(gs_load_color(machine, NULL, 0, cart, cart_size) == GS_NO_FIRMWARE);
     CHECK(gs_load_color(machine, firmware, firmware_size - 1, cart, cart_size) ==
@@ -54,15 +58,12 @@ int main(int argc, char **argv)
     cart[0x1e] = 0x28;
     CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_MALFORMED_CART);
 
-    CHECK(gs_run_frame(machine, GS_A, &frame) == GS_OK && frame.ticks == 2 * GS_FRAME_TICKS);
-    CHECK(memcmp(frame.rgb24 + overlap, green, sizeof(green)) == 0);
     CHECK(gs_run_frame(machine, GS_A | GS_RIGHT, &frame) == GS_OK);
     CHECK(gs_bus_read(machine, 0x6f82) == (GS_A | GS_RIGHT));
-    CHECK(gs_run_frame(machine, GS_A | GS_RIGHT, &frame) == GS_OK);
     CHECK(memcmp(frame.rgb24 + overlap, red, sizeof(red)) == 0);
     CHECK(memcmp(frame.rgb24 + overlap + 8 * 3, green, sizeof(green)) == 0);
     CHECK(gs_reset(machine) == GS_OK && gs_bus_read(machine, 0x4000) == 0);
-    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK && frame.ticks == GS_FRAME_TICKS);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK && frame.ticks == 78280); /* after a reset the first call is short */
     CHECK(gs_bus_read(machine, 0x4000) == 0xa5);
 
     /* Replay at a different entry address filled with an unsupported opcode.

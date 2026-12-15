@@ -27,10 +27,17 @@ static uint64_t run(gs_machine *m, unsigned char *cart, size_t size)
     CHECK(m->run.main.sp == 0x100);
     gs_frame frame;
     uint64_t hash = UINT64_C(14695981039346656037);
+    /* A call ends after the last visible line, so the first one is short and
+       the machine reaches its first vblank only at the start of the next. */
+    CHECK(gs_run_frame(m, 0, &frame) == GS_OK);
+    CHECK(frame.ticks == 78280 && frame.audio_frames == 611 && !m->run.trace.irq_count);
+    CHECK(frame.stereo[2 * 610] == 0);
+    /* The SDK consumer hashes these same three calls: no buttons, then A and Up. */
+    hash = digest(hash, &frame);
     for (unsigned i = 0; i < 3; ++i) {
-        CHECK(gs_run_frame(m, i ? GS_A | GS_UP : 0, &frame) == GS_OK);
-        CHECK(frame.ticks == (i + 1) * UINT64_C(102485));
-        CHECK(frame.audio_frames == (i == 1 ? 801u : 800u));
+        CHECK(gs_run_frame(m, GS_A | GS_UP, &frame) == GS_OK);
+        CHECK(frame.ticks == 78280 + (i + 1) * UINT64_C(102485));
+        CHECK(frame.audio_frames == (i == 1 ? 800u : 801u));
         CHECK(m->run.trace.first_vblank == 78280);
         CHECK(m->run.trace.irq_tick == 78280 + i * UINT64_C(102485));
         CHECK(m->run.trace.irq_pc == 0x200200 && m->run.trace.irq_count == i + 1);
@@ -40,13 +47,12 @@ static uint64_t run(gs_machine *m, unsigned char *cart, size_t size)
         uint64_t request = m->run.trace.sound_request_tick;
         CHECK(m->run.trace.sound_read_tick == request + 22 + (request & 1));
         if (i == 0) {
-            CHECK(frame.stereo[2 * 610] == 0);
             /* The 192-count divider toggles every 192 x 32 ticks,
                or 48 output samples. Check two edges after both sides unmute. */
-            int16_t level = frame.stereo[2 * 700];
+            int16_t level = frame.stereo[2 * (700 - 611)];
             CHECK(level == 2048 || level == -2048);
-            CHECK(frame.stereo[2 * 748] == -level);
-            CHECK(frame.stereo[2 * 796] == level);
+            CHECK(frame.stereo[2 * (748 - 611)] == -level);
+            CHECK(frame.stereo[2 * (796 - 611)] == level);
         }
         unsigned audible = 0, skew = 0;
         for (size_t n = 0; n < frame.audio_frames; ++n) {
@@ -55,10 +61,13 @@ static uint64_t run(gs_machine *m, unsigned char *cart, size_t size)
         }
         CHECK(audible > 150 && skew <= (i == 0 ? 1u : 0u));
         const uint8_t *overlap = frame.rgb24 + 3 * (32 * 160 + 32);
-        static const uint8_t red[] = {255, 0, 0}, green[] = {0, 255, 0}, blue[] = {0, 0, 255};
-        CHECK(memcmp(overlap, i == 2 ? green : red, 3) == 0);
+        static const uint8_t green[] = {0, 255, 0}, blue[] = {0, 0, 255};
+        /* A press made at the start of a call is read at the vblank that opens it,
+           so it shows in that call's picture. */
+        CHECK(memcmp(overlap, green, 3) == 0);
         CHECK(memcmp(overlap + 3 * 16, blue, 3) == 0);
-        hash = digest(hash, &frame);
+        if (i < 2)
+            hash = digest(hash, &frame);
         if (i == 0) {
             CHECK(gs_load_diagnostic(m, cart, 6) == GS_TRUNCATED_CART);
             CHECK(gs_load_diagnostic(m, cart, size - 1) == GS_TRUNCATED_CART);
@@ -305,11 +314,12 @@ static void main_timers(gs_machine *machine)
     gs_bus_write(machine, 0x22, 30);
     gs_bus_write(machine, 0x23, 40);
     gs_bus_write(machine, 0x24, 0x0b); /* Independent clocks, both every 2048 ticks. */
-    gs_bus_write(machine, 0x20, 0x83);
     gs_frame frame;
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK && frame.ticks == 78280);
+    gs_bus_write(machine, 0x20, 0x83);
     CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
     CHECK(gs_bus_read(machine, 0x4300) == 1 && gs_bus_read(machine, 0x4301) == 1);
-    CHECK(machine->run.trace.irq_count == 2 && machine->run.trace.irq_tick == 81920);
+    CHECK(machine->run.trace.irq_count == 2 && machine->run.trace.irq_tick == 78280 + 81920);
     CHECK(gs_bus_read(machine, 0x73) == 0x33 && cpu->sp == 0x7000);
     gs_bus_write(machine, 0x20, 0x80);
     CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
@@ -341,13 +351,14 @@ static void sound_timer(gs_machine *machine)
     gs_frame frame;
     CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
     CHECK(gs_bus_read(machine, 0x70f0) == 0x2a);
-    /* Rising edges at ticks 383 + 768*n. The handler must acknowledge
-       each IRQ and restore its stack without a second entry on RETI. */
-    CHECK(gs_bus_read(machine, 0x70f1) == 133);
+    /* Rising edges at ticks 383 + 768*n, 102 of them before the short first
+       call ends. The handler must acknowledge each IRQ and restore its stack
+       without a second entry on RETI. */
+    CHECK(gs_bus_read(machine, 0x70f1) == 102);
     CHECK(machine->run.sound.sp == 0x1000 && machine->run.sound.halted);
     gs_bus_write(machine, 0x20, 0x80);    /* Stop Timer 3; prescaler still runs. */
     CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
-    CHECK(gs_bus_read(machine, 0x70f1) == 133);
+    CHECK(gs_bus_read(machine, 0x70f1) == 102);
 
     /* Queue an edge before EI. The next instruction must finish loading A
        before the interrupt handler copies it to shared RAM. */
@@ -1299,7 +1310,7 @@ int main(int argc, char **argv)
     CHECK(run(machine, cart, size) == first);
     CHECK(gs_reset(machine) == GS_OK);
     CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
-    CHECK(frame.ticks == 102485);
+    CHECK(frame.ticks == 78280);
     startup_cpu(machine);
     decimal_adjust(machine);
     byte_set_condition(machine);

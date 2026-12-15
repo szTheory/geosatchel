@@ -61,7 +61,7 @@ if(BUILD_TESTING)
     add_test(NAME firmware COMMAND gs-boot-test "${boot_rom}" "${boot_cart}")
     add_test(NAME firmware-runner COMMAND geosatchel-diagnostic --firmware "${boot_rom}" "${boot_cart}")
     set_tests_properties(diagnostic firmware-runner PROPERTIES
-        PASS_REGULAR_EXPRESSION "frame=3 ticks=307455 overlap=#00ff00")
+        PASS_REGULAR_EXPRESSION "frame=3 ticks=283250 overlap=#00ff00")
 endif()
 
 if(GS_BUILD_LIBFUTURO)

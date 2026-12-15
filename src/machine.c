@@ -4,8 +4,18 @@
 #include <string.h>
 
 _Static_assert(GS_FRAME_TICKS == LINE_TICKS * LINES, "frame clock");
+
 _Static_assert(GS_MAX_AUDIO_FRAMES == (GS_FRAME_TICKS + SAMPLE_TICKS - 1) / SAMPLE_TICKS,
                "audio bound");
+
+/* A call to gs_run_frame ends just after the last visible line is drawn, so a
+   button pressed during a call reaches the game's vblank read in that same
+   call. The machine itself still starts at the top of the first line, which
+   makes the first call shorter than the rest. */
+static unsigned frame_phase(uint64_t now)
+{
+    return (unsigned)(now % GS_FRAME_TICKS);
+}
 
 static const uint8_t diagnostic_firmware[GS_FIRMWARE_BYTES] = {
     /* JP 0x200040; the rest of this authored stub is the vector table. */
@@ -141,7 +151,7 @@ uint8_t gs_bus_read(gs_machine *machine, uint32_t address)
     if (address >= 0x4000 && address < 0x8000)
         return machine->run.ram[address - 0x4000];
     if (address == 0x8009) /* The line the K2GE is scanning, vblank included. */
-        return (uint8_t)(machine->run.now % GS_FRAME_TICKS / LINE_TICKS);
+        return (uint8_t)(frame_phase(machine->run.now) / LINE_TICKS);
     if (address >= 0x8000 && address < 0xc000)
         return machine->run.video[address - 0x8000];
     size_t offset;
@@ -331,11 +341,17 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
         (machine->run.io[0xb3] & 4u))
         machine->run.power_nmi_pending = true;
     machine->run.buttons = buttons;
-    machine->run.video[0x10] &= (uint8_t)~0x40;
-    for (unsigned tick = 0; tick < GS_FRAME_TICKS; ++tick) {
-        if (tick && tick % LINE_TICKS == 0 && tick / LINE_TICKS <= GS_HEIGHT)
-            gs_draw_line(machine, tick / LINE_TICKS - 1);
-        if (tick == GS_HEIGHT * LINE_TICKS + GS_VBLANK_TICK_OFFSET) {
+    unsigned phase = frame_phase(machine->run.now);
+    unsigned length = (GS_HEIGHT * LINE_TICKS + GS_FRAME_TICKS - phase) % GS_FRAME_TICKS;
+    if (!length)
+        length = GS_FRAME_TICKS;
+    for (unsigned tick = 0; tick < length; ++tick, phase = phase + 1 == GS_FRAME_TICKS ? 0 : phase + 1) {
+        if (phase == 0)
+            machine->run.video[0x10] &= (uint8_t)~0x40;
+        /* The last visible line is drawn when a call ends, below. */
+        if (phase && phase % LINE_TICKS == 0 && phase / LINE_TICKS <= GS_HEIGHT - 1)
+            gs_draw_line(machine, phase / LINE_TICKS - 1);
+        if (phase == GS_HEIGHT * LINE_TICKS + GS_VBLANK_TICK_OFFSET) {
             if (!machine->run.trace.first_vblank)
                 machine->run.trace.first_vblank = machine->run.now;
             machine->run.video[0x10] |= 0x40;
@@ -352,7 +368,7 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
         if (machine->run.fault.cpu == GS_CPU_NONE) {
             /* The video chip pulses at the end of lines 0 to 150 and of the
                last line of the frame, when 8000h bit 6 asks it to. */
-            bool hblank = tick % LINE_TICKS == 0 && tick / LINE_TICKS < GS_HEIGHT &&
+            bool hblank = phase % LINE_TICKS == 0 && phase / LINE_TICKS < GS_HEIGHT &&
                           (machine->run.video[0] & 0x40);
             step_timers(machine, hblank);
             gs_sound_step(machine);
@@ -371,6 +387,7 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
             ++samples;
         }
     }
+    gs_draw_line(machine, GS_HEIGHT - 1);
     *frame = (gs_frame){machine->run.pixels, machine->run.audio, samples, machine->run.now};
     return GS_OK;
 }

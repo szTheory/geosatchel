@@ -12,7 +12,8 @@ that bounded scene and a 512 KiB byte-program and sector-erase flash witness.
 The native runner, source SDK consumer and relocated installed SDK
 consumer run the same generated cart. The gate compares complete raster
 and PCM digests across all three. It also checks the reset vector, IRQ stack
-return, first vblank at tick 78,280, steady frame period of 102,485 ticks,
+return, first vblank at tick 78,280, a short first call of 78,280 ticks and
+then calls of 102,485 ticks,
 the overlapping RGB pixels, the sound mailbox timing and erased sector
 boundaries independently of the digest. Delaying vblank by one tick must
 trip the test for the first vblank edge.
@@ -39,6 +40,10 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
 
 - Button bits 0–6 are Up, Down, Left, Right, A, B and Option. An advance
   samples them at entry, and a new cartridge resets pending input.
+- A frame ends just after the last visible line is drawn, so a button held at
+  entry is read by the game at the vblank that opens the call and shows in that
+  call's picture. The first call after a load or reset is therefore short
+  (78,280 ticks, 611 samples, silent) and later calls take 102,485 ticks.
 - A positive advance accepts one frame, RGB24 at 160 × 152 with a minimum
   480-byte stride, and a caller span for 1,602 interleaved stereo S16 samples
   at 48 kHz. It reports the actual sample count. A zero-work call returns no

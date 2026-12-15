@@ -114,15 +114,17 @@ int main(int argc, char **argv)
         CHECK(result.stop_reason == LF_STOP_BUDGET_REACHED && result.overshoot_units == 0);
         CHECK(result.video_extent_bytes == sizeof(video) - 1);
         CHECK(result.sampled_buttons == (i ? 17u : 0u) && result.cumulative_units == i + 1);
-        CHECK(result.audio_produced_samples == (i == 1 ? 1602u : 1600u));
+        /* The first unit ends before the first vblank, so it is short and silent. */
+        CHECK(result.audio_produced_samples == (i == 0 ? 1222u : i == 1 ? 1602u : 1600u));
         for (size_t y = 0; y < HEIGHT; ++y)
             CHECK(video[y * STRIDE + WIDTH * 3] == 0xa5);
         const uint8_t *overlap = video + 32 * STRIDE + 32 * 3;
-        CHECK(overlap[0] == (i == 2 ? 0 : 255) && overlap[1] == (i == 2 ? 255 : 0) && overlap[2] == 0);
+        /* A button set before a unit is read at the vblank that opens it. */
+        CHECK(overlap[0] == (i ? 0 : 255) && overlap[1] == (i ? 255 : 0) && overlap[2] == 0);
         unsigned audible = 0;
         for (size_t n = 0; n < result.audio_produced_samples; ++n)
             audible += audio[n] != 0;
-        CHECK(audible > 300);
+        CHECK(i == 0 || audible > 300);
         hash = fingerprint(hash, video, audio, result.audio_produced_samples);
         if (!i)
             CHECK(lf_load(instance, &load, &loaded) == LF_UNSUPPORTED && loaded.loaded == 0);
