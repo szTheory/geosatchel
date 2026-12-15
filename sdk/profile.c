@@ -4,7 +4,14 @@
 #include <string.h>
 
 static const char configuration_id[] = "ngpc-authored-reset";
-enum { RGB_STRIDE = GS_WIDTH * 3, STEREO_SAMPLES = GS_MAX_AUDIO_FRAMES * 2 };
+static const char package_id[] = LF_GEOSATCHEL_PACKAGE_CONFIGURATION;
+/* A boot package is "GSPK", version, firmware bytes and cartridge bytes as
+   little-endian 32-bit words, then the firmware, then the cartridge. */
+enum {
+    RGB_STRIDE = GS_WIDTH * 3, STEREO_SAMPLES = GS_MAX_AUDIO_FRAMES * 2,
+    PACKAGE_HEADER = 16, PACKAGE_VERSION = 1,
+    PACKAGE_MAX_BYTES = PACKAGE_HEADER + GS_FIRMWARE_BYTES + GS_CART_MAX_BYTES
+};
 
 struct lf_geosatchel_state {
     lf_deallocate_fn deallocate;
@@ -12,18 +19,32 @@ struct lf_geosatchel_state {
     uint64_t frames;
     uint32_t buttons;
     bool loaded;
+    bool package;
     gs_machine machine;
 };
 
 static bool valid_configuration(const char *configuration)
 {
-    return configuration == NULL || strcmp(configuration, configuration_id) == 0;
+    return configuration == NULL || strcmp(configuration, configuration_id) == 0 ||
+           strcmp(configuration, package_id) == 0;
+}
+
+static bool is_package(const char *configuration)
+{
+    return configuration && strcmp(configuration, package_id) == 0;
+}
+
+static uint32_t word(const uint8_t *bytes)
+{
+    return (uint32_t)bytes[0] | (uint32_t)bytes[1] << 8 | (uint32_t)bytes[2] << 16 |
+           (uint32_t)bytes[3] << 24;
 }
 
 lf_status lf_geosatchel_profile(const char *configuration, lf_profile *out)
 {
     if (!valid_configuration(configuration))
         return LF_UNSUPPORTED;
+    bool package = is_package(configuration);
     *out = (lf_profile){
         .struct_size = sizeof(*out), .profile_id = LF_GEOSATCHEL_PROFILE,
         .core_id = "geosatchel", .build_id = GS_LIBFUTURO_BUILD_ID,
@@ -36,8 +57,8 @@ lf_status lf_geosatchel_profile(const char *configuration, lf_profile *out)
         .audio_encoding = LF_AUDIO_S16_NATIVE, .audio_layout = LF_AUDIO_INTERLEAVED,
         .audio_rate_numerator = GS_AUDIO_RATE, .audio_rate_denominator = 1,
         .audio_channels = 2, .max_audio_samples_per_call = STEREO_SAMPLES,
-        .max_content_bytes = GS_CART_BYTES,
-        .effective_configuration_id = configuration_id,
+        .max_content_bytes = package ? PACKAGE_MAX_BYTES : GS_CART_BYTES,
+        .effective_configuration_id = package ? package_id : configuration_id,
         .frame_rate_numerator = GS_CLOCK, .frame_rate_denominator = GS_FRAME_TICKS
     };
     return LF_OK;
@@ -78,18 +99,35 @@ lf_status lf_geosatchel_load(lf_geosatchel_state *state, const lf_load_request *
         return LF_INVALID_ARGUMENT;
     if (!valid_configuration(request->configuration_id))
         return LF_UNSUPPORTED;
-    if (request->content_size_bytes > GS_CART_BYTES)
+    bool package = is_package(request->configuration_id);
+    if (request->content_size_bytes > (package ? PACKAGE_MAX_BYTES : GS_CART_BYTES))
         return LF_LIMIT_EXCEEDED;
-    gs_status status = gs_load_diagnostic(&state->machine, request->content_data,
-                                          request->content_size_bytes);
+    gs_status status;
+    if (package) {
+        const uint8_t *bytes = request->content_data;
+        size_t size = request->content_size_bytes;
+        if (size < PACKAGE_HEADER || memcmp(bytes, "GSPK", 4) != 0 ||
+            word(bytes + 4) != PACKAGE_VERSION)
+            return LF_INVALID_ARGUMENT;
+        size_t firmware = word(bytes + 8), cart = word(bytes + 12);
+        if (firmware != GS_FIRMWARE_BYTES || cart > GS_CART_MAX_BYTES ||
+            size != PACKAGE_HEADER + firmware + cart)
+            return LF_INVALID_ARGUMENT;
+        status = gs_load_color(&state->machine, bytes + PACKAGE_HEADER, firmware,
+                               bytes + PACKAGE_HEADER + firmware, cart);
+    } else {
+        status = gs_load_diagnostic(&state->machine, request->content_data,
+                                    request->content_size_bytes);
+    }
     if (status != GS_OK)
         return LF_UNSUPPORTED;
+    state->package = package;
     state->loaded = true;
     state->frames = 0;
     state->buttons = 0;
     out->loaded = 1;
     out->content_size_bytes = request->content_size_bytes;
-    out->effective_configuration_id = configuration_id;
+    out->effective_configuration_id = package ? package_id : configuration_id;
     return LF_OK;
 }
 

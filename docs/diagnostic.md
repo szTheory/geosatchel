@@ -54,8 +54,15 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
   `LF_LIMIT_EXCEEDED`. Short output spans return `LF_BUFFER_TOO_SMALL`.
   Preflight rejections preserve live progress and caller buffers. A guest
   fault reports `LF_STOP_CORE_HALTED` with no completed frame or output.
-- Load accepts a single authored cartridge span. A separate stock BIOS
-  requires a future contract. Media import, export and snapshots are
+- Load accepts a single authored cartridge span. Configuration
+  `ngpc-package-boot` instead takes one boot package: `GSPK`, version 1, the
+  firmware length (65,536) and the cartridge length as little-endian 32-bit
+  words, then the firmware, then a full 4, 8, 16 or 32 Mbit cartridge image.
+  A bad header, a wrong length or trailing bytes return `LF_INVALID_ARGUMENT`,
+  more than 16 + 65,536 + 4 MiB returns `LF_LIMIT_EXCEEDED`, and a cartridge
+  size the machine refuses returns `LF_UNSUPPORTED`. A refused load leaves the
+  instance ready for another. The package carries the firmware, so a host must
+  hold rights to the firmware it packs. Media import, export and snapshots are
   unavailable on this profile.
 
 ## libretro diagnostic

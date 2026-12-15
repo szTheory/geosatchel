@@ -10,3 +10,7 @@ add_executable(gs-sdk-consumer main.c)
 set_target_properties(gs-sdk-consumer PROPERTIES
     C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
 target_link_libraries(gs-sdk-consumer PRIVATE libfuturo::libfuturo)
+add_executable(gs-sdk-package package.c)
+set_target_properties(gs-sdk-package PROPERTIES
+    C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+target_link_libraries(gs-sdk-package PRIVATE libfuturo::libfuturo)
