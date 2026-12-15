@@ -122,6 +122,13 @@ lf_status lf_geosatchel_load(lf_geosatchel_state *state, const lf_load_request *
             return LF_INVALID_ARGUMENT;
         status = gs_load_color(&state->machine, bytes + PACKAGE_HEADER, firmware,
                                bytes + PACKAGE_HEADER + firmware, cart);
+        if (status == GS_OK) {
+            /* The host has no clock or Power button here: start at a fixed
+               date and switch on, as the libretro route does at launch. */
+            gs_clock clock = {1999, 1, 1, 0, 0, 0};
+            status = gs_set_clock(&state->machine, &clock);
+            gs_power_on(&state->machine);
+        }
     } else {
         status = gs_load_diagnostic(&state->machine, request->content_data,
                                     request->content_size_bytes);

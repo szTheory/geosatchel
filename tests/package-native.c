@@ -19,6 +19,9 @@ int main(int argc, char **argv)
     gs_machine *machine = gs_create();
     CHECK(firmware && cart && machine);
     CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_OK);
+    gs_clock clock = {1999, 1, 1, 0, 0, 0};
+    CHECK(gs_set_clock(machine, &clock) == GS_OK);
+    gs_power_on(machine);
     uint64_t hash = UINT64_C(14695981039346656037);
     for (unsigned i = 0; i < 3; ++i) {
         gs_frame frame;
