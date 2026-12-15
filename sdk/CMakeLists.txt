@@ -34,7 +34,7 @@ target_include_directories(libfuturo
 # The guard excludes the stock dispatcher’s native NES dependency.
 set(identity "${sdk_revision}")
 foreach(source IN ITEMS geosatchel.patch profile.c profile.h
-        ../src/machine.c ../src/tlcs900h.c ../src/k2ge.c ../src/sound.c
+        ../src/machine.c ../src/tlcs900h.c ../src/k2ge.c ../src/sound.c ../src/z80.c
         ../src/flash.c ../src/pocket.h ../include/geosatchel.h)
     set(path "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")

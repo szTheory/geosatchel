@@ -162,15 +162,15 @@ def boot_pair():
     return firmware, cart
 
 
-def progress_pair(cart, slot=0x278100):
+def progress_pair(cart, slot=0x278100, base=0x200000):
     cart = bytearray(cart)
     # Write different flash values for A and B, then display the programmed
     # state by reading through the cartridge bus in the same guest program.
     entry = 0x1000
     irq = bytearray()
     for button, value in ((0x10, 0xfe), (0x20, 0xfc)):
-        program = (store(0x205555, 0xaa) + store(0x202aaa, 0x55) +
-                   store(0x205555, 0xa0) + store(slot, value))
+        program = (store(base + 0x5555, 0xaa) + store(base + 0x2aaa, 0x55) +
+                   store(base + 0x5555, 0xa0) + store(slot, value))
         irq += bytes.fromhex("c1 b0 00 21 c9 cc") + bytes((button, 0x66, len(program)))
         irq += program
     red = store(0x83e0, 0x0f)
@@ -196,3 +196,7 @@ if __name__ == "__main__":
     (root / "progress-witness.ngc").write_bytes(progress_pair(cart))
     full_cart = cart + b"\xff" * len(cart)
     (root / "progress-8mbit-witness.ngc").write_bytes(progress_pair(full_cart, 0x2fa100))
+    for name, copies, slot, base in (("16mbit", 4, 0x3fa100, 0x200000),
+                                     ("32mbit", 8, 0x9fa100, 0x800000)):
+        padded = cart + b"\xff" * (len(cart) * (copies - 1))
+        (root / f"progress-{name}-witness.ngc").write_bytes(progress_pair(padded, slot, base))

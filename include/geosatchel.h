@@ -14,6 +14,9 @@ enum {
     GS_MAX_AUDIO_FRAMES = 801,
     GS_CART_BYTES = 512 * 1024,
     GS_CART_8MBIT_BYTES = 1024 * 1024,
+    GS_CART_16MBIT_BYTES = 2 * 1024 * 1024,
+    GS_CART_32MBIT_BYTES = 4 * 1024 * 1024, /* two 16 Mbit chips */
+    GS_CART_MAX_BYTES = GS_CART_32MBIT_BYTES,
     GS_FIRMWARE_BYTES = 64 * 1024
 };
 
@@ -51,8 +54,8 @@ gs_machine *gs_create(void);
 void gs_destroy(gs_machine *machine);
 /* Copies the diagnostic image. A failure preserves the previous session. */
 gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes);
-/* Copies separately supplied firmware and a full 4 or 8 Mbit raw Color
-   cartridge image. A failed load preserves the previous session. */
+/* Copies separately supplied firmware and a full 4, 8, 16 or 32 Mbit raw
+   Color cartridge image. A failed load preserves the previous session. */
 gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmware_bytes,
                         const void *cart, size_t cart_bytes);
 gs_status gs_reset(gs_machine *machine);

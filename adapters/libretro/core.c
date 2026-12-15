@@ -61,7 +61,10 @@ static const struct {
     {RETRO_DEVICE_ID_JOYPAD_A, GS_A, "A"},
     {RETRO_DEVICE_ID_JOYPAD_B, GS_B, "B"},
     {RETRO_DEVICE_ID_JOYPAD_SELECT, GS_OPTION, "Option"},
-    {RETRO_DEVICE_ID_JOYPAD_START, GS_POWER, "Power"}
+    /* Start is the button players reach for, so it is Option. Power sits on a
+       shoulder button, away from the usual frontend quit and menu chords. */
+    {RETRO_DEVICE_ID_JOYPAD_START, GS_OPTION, "Option"},
+    {RETRO_DEVICE_ID_JOYPAD_R, GS_POWER, "Power"}
 };
 
 void retro_set_environment(retro_environment_t cb) { environment = cb; }

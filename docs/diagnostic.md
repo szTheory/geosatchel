@@ -57,7 +57,8 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
 
 Configure with `-DGS_BUILD_LIBRETRO=ON` to build the shared core. It
 negotiates XRGB8888 video, uses the machine's frame and audio rates, and
-maps Option to RetroPad Select and the power switch to RetroPad Start.
+maps Option to RetroPad Start and Select, and the power switch to RetroPad
+R, the right shoulder button. Keep R free of frontend hotkeys.
 The harness exercises the authored
 cartridge through the shared ABI. Stock firmware and retail cartridges
 still require their own boot qualification.
@@ -119,4 +120,25 @@ with no buttons pressed.
 Set `GS_PROBE_CAPTURE_DIRECTORY` to an existing private directory to write
 the final frame for each case as an RGB PPM. The probe exits with an error
 if it cannot capture a requested frame and refuses to overwrite a capture.
+Set `GS_PROBE_CAPTURE_EVERY=N` to also write every Nth frame.
 Keep private media and logs out of the source tree.
+
+## Corpus sweep
+
+`tools/sweep.py` runs every cartridge in a directory through the probe, one
+process and one empty save directory each, pressing Power once and then A at
+fixed calls:
+
+```sh
+cmake -S . -B .local/sweep/build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON
+cmake --build .local/sweep/build --parallel
+python3 -I tools/sweep.py --build .local/sweep/build \
+    --system .local/sweep/system --carts .local/sweep/carts --out .local/sweep/results
+```
+
+`results.tsv` reports two things separately. `progress` says what the picture
+did; `result` says whether 4200 calls finished without a load refusal or guest
+fault. A cartridge can complete and still sit on a blank screen, so read the
+`sheet-N.png` contact sheets, which show one row per cartridge in table order.
+None of this shows that a game is playable. Keep the cartridges, firmware and
+results under `.local/` or outside the checkout.

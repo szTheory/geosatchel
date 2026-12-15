@@ -14,10 +14,21 @@
 static const uint8_t signature[] = {'G', 'S', 'F', 'L', 1, 1};
 enum { PREFIX_BYTES = sizeof(signature) + 2, DIGEST_BYTES = 32, HEADER_BYTES = PREFIX_BYTES + 2 * DIGEST_BYTES };
 
+/* 4, 8, 16 and 32 Mbit images are geometries 1 to 4. */
+static uint8_t geometry(size_t bytes)
+{
+    static const size_t sizes[] = {GS_CART_BYTES, GS_CART_8MBIT_BYTES,
+                                   GS_CART_16MBIT_BYTES, GS_CART_32MBIT_BYTES};
+    for (uint8_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i)
+        if (bytes == sizes[i])
+            return (uint8_t)(i + 1);
+    return 0;
+}
+
 static void save_prefix(const gs_save *save, uint8_t prefix[PREFIX_BYTES])
 {
     memcpy(prefix, signature, sizeof(signature));
-    prefix[sizeof(signature)] = save->bytes == GS_CART_BYTES ? 1 : 2;
+    prefix[sizeof(signature)] = geometry(save->bytes);
     prefix[sizeof(signature) + 1] = 0;
 }
 
@@ -60,7 +71,7 @@ bool gs_save_open(gs_save *save, const char *directory, gs_machine *machine,
 {
     if (!directory || !*directory)
         return true;
-    if (size != GS_CART_BYTES && size != GS_CART_8MBIT_BYTES)
+    if (!geometry(size))
         return false;
     save->bytes = size;
     static const char prefix[] = "/geosatchel-";

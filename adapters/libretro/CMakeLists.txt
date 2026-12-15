@@ -56,4 +56,10 @@ if(BUILD_TESTING AND UNIX)
     add_test(NAME save-restart-8mbit COMMAND Python3::Interpreter
         "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
         "${fixture_dir}" "${progress_8mbit_cart}" 2 0xfa100)
+    add_test(NAME save-restart-16mbit COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
+        "${fixture_dir}" "${progress_16mbit_cart}" 3 0x1fa100)
+    add_test(NAME save-restart-32mbit COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
+        "${fixture_dir}" "${progress_32mbit_cart}" 4 0x3fa100)
 endif()

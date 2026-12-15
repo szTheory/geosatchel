@@ -68,12 +68,14 @@ gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmwa
         return GS_MALFORMED_FIRMWARE;
     if (cart_bytes < GS_CART_BYTES)
         return GS_TRUNCATED_CART;
-    if (cart_bytes != GS_CART_BYTES && cart_bytes != GS_CART_8MBIT_BYTES)
+    if (cart_bytes != GS_CART_BYTES && cart_bytes != GS_CART_8MBIT_BYTES &&
+        cart_bytes != GS_CART_16MBIT_BYTES && cart_bytes != GS_CART_32MBIT_BYTES)
         return GS_UNSUPPORTED_GEOMETRY;
 
     uint32_t entry = image[0x1c] | (uint32_t)image[0x1d] << 8 |
                      (uint32_t)image[0x1e] << 16 | (uint32_t)image[0x1f] << 24;
-    if (entry < CART_BASE + 0x40 || entry >= CART_BASE + cart_bytes)
+    if (entry < CART_BASE + 0x40 || entry >= CART_BASE + (cart_bytes < GS_CART_16MBIT_BYTES ?
+                                                        cart_bytes : GS_CART_16MBIT_BYTES))
         return GS_MALFORMED_CART;
     if (image[0x23] == 0)
         return GS_WRONG_PROFILE;
@@ -89,7 +91,7 @@ gs_status gs_reset(gs_machine *machine)
     if (!machine->cart_bytes)
         return GS_NO_CART;
     memset(&machine->run, 0, sizeof(machine->run));
-    machine->flash_state = 0;
+    memset(machine->flash_state, 0, sizeof(machine->flash_state));
     machine->run.main.pc = gs_bus_read(machine, 0xffff00) |
                            (uint32_t)gs_bus_read(machine, 0xffff01) << 8 |
                            (uint32_t)gs_bus_read(machine, 0xffff02) << 16;
@@ -101,6 +103,22 @@ gs_status gs_reset(gs_machine *machine)
     machine->run.tone.volume[0] = 15;
     machine->run.tone.volume[1] = 15;
     return GS_OK;
+}
+
+/* The first chip sits at 0x200000; a second one, if fitted, at 0x800000. */
+bool gs_cart_offset(const gs_machine *machine, uint32_t address, size_t *offset)
+{
+    size_t first = machine->cart_bytes < GS_CART_16MBIT_BYTES ?
+        machine->cart_bytes : GS_CART_16MBIT_BYTES;
+    if (address >= CART_BASE && address - CART_BASE < first) {
+        *offset = address - CART_BASE;
+        return true;
+    }
+    if (address >= CART_HIGH_BASE && address - CART_HIGH_BASE < machine->cart_bytes - first) {
+        *offset = first + (address - CART_HIGH_BASE);
+        return true;
+    }
+    return false;
 }
 
 uint8_t gs_bus_read(gs_machine *machine, uint32_t address)
@@ -123,10 +141,13 @@ uint8_t gs_bus_read(gs_machine *machine, uint32_t address)
         return machine->run.io[address];
     if (address >= 0x4000 && address < 0x8000)
         return machine->run.ram[address - 0x4000];
+    if (address == 0x8009) /* The line the K2GE is scanning, vblank included. */
+        return (uint8_t)(machine->run.now % GS_FRAME_TICKS / LINE_TICKS);
     if (address >= 0x8000 && address < 0xc000)
         return machine->run.video[address - 0x8000];
-    if (address >= CART_BASE && address - CART_BASE < machine->cart_bytes)
-        return gs_flash_read(machine, address - CART_BASE);
+    size_t offset;
+    if (gs_cart_offset(machine, address, &offset))
+        return gs_flash_read(machine, offset);
     if (address >= FIRMWARE_BASE)
         return machine->firmware[address - FIRMWARE_BASE];
     return 0xff;
@@ -258,8 +279,10 @@ void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
         if (address >= 0x8200 && address < 0x8400 && (address & 1))
             value &= 0x0f;
         machine->run.video[address - 0x8000] = value;
-    } else if (address >= CART_BASE && address - CART_BASE < machine->cart_bytes) {
-        gs_flash_write(machine, address - CART_BASE, value);
+    } else {
+        size_t offset;
+        if (gs_cart_offset(machine, address, &offset))
+            gs_flash_write(machine, offset, value);
     }
 }
 

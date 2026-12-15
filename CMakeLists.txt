@@ -14,7 +14,7 @@ function(gs_c_target target)
     endif()
 endfunction()
 
-add_library(geosatchel-objects OBJECT src/machine.c src/tlcs900h.c src/k2ge.c src/sound.c src/flash.c)
+add_library(geosatchel-objects OBJECT src/machine.c src/tlcs900h.c src/k2ge.c src/sound.c src/z80.c src/flash.c)
 target_include_directories(geosatchel-objects PRIVATE include)
 set_target_properties(geosatchel-objects PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 gs_c_target(geosatchel-objects)
@@ -38,12 +38,14 @@ if(BUILD_TESTING)
     set(boot_cart "${fixture_dir}/boot-witness.ngc")
     set(progress_cart "${fixture_dir}/progress-witness.ngc")
     set(progress_8mbit_cart "${fixture_dir}/progress-8mbit-witness.ngc")
+    set(progress_16mbit_cart "${fixture_dir}/progress-16mbit-witness.ngc")
+    set(progress_32mbit_cart "${fixture_dir}/progress-32mbit-witness.ngc")
     add_custom_command(OUTPUT "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
-        "${progress_cart}" "${progress_8mbit_cart}"
+        "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}"
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-fixtures.py" "${fixture_dir}"
         DEPENDS tests/make-fixtures.py VERBATIM)
     add_custom_target(gs-fixtures ALL DEPENDS "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
-        "${progress_cart}" "${progress_8mbit_cart}")
+        "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}")
     add_executable(gs-native-test tests/native.c)
     target_include_directories(gs-native-test PRIVATE src sdk/consumer)
     target_link_libraries(gs-native-test PRIVATE geosatchel)

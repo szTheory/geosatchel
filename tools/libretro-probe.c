@@ -14,13 +14,13 @@ static const struct {
     {"a", RETRO_DEVICE_ID_JOYPAD_A}, {"b", RETRO_DEVICE_ID_JOYPAD_B},
     {"up", RETRO_DEVICE_ID_JOYPAD_UP}, {"down", RETRO_DEVICE_ID_JOYPAD_DOWN},
     {"left", RETRO_DEVICE_ID_JOYPAD_LEFT}, {"right", RETRO_DEVICE_ID_JOYPAD_RIGHT},
-    {"option", RETRO_DEVICE_ID_JOYPAD_SELECT}, {"power", RETRO_DEVICE_ID_JOYPAD_START}
+    {"option", RETRO_DEVICE_ID_JOYPAD_SELECT}, {"power", RETRO_DEVICE_ID_JOYPAD_R}
 };
 static uint16_t input_frames[MAX_CALLS + 1];
 static const char *system_directory, *save_directory, *capture_directory;
 static unsigned null_video, nonblank_video, audio_callbacks, nonzero_audio;
 static unsigned case_number, frame_number, run_calls;
-static unsigned option_first, option_last, power_at;
+static unsigned option_first, option_last, power_at, capture_every;
 static bool captured;
 
 static void log_message(enum retro_log_level level, const char *format, ...)
@@ -87,6 +87,9 @@ static void video(const void *data, unsigned width, unsigned height, size_t pitc
     const uint8_t *frame = data;
     if (capture_directory && frame_number == run_calls)
         captured = capture(frame, width, height, pitch);
+    else if (capture_directory && capture_every && frame_number % capture_every == 0 &&
+             !capture(frame, width, height, pitch))
+        capture_every = 0; /* Report once, through the missing final frame. */
     for (unsigned y = 0; y < height; ++y) {
         for (unsigned x = 0; x < width; ++x) {
             uint32_t color;
@@ -115,7 +118,7 @@ static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id
 {
     if (port != 0 || device != RETRO_DEVICE_JOYPAD || index != 0)
         return 0;
-    if (id == RETRO_DEVICE_ID_JOYPAD_START && frame_number == power_at)
+    if (id == RETRO_DEVICE_ID_JOYPAD_R && frame_number == power_at)
         return 1;
     if (id == RETRO_DEVICE_ID_JOYPAD_SELECT &&
         frame_number >= option_first && frame_number <= option_last)
@@ -176,6 +179,17 @@ int main(int argc, char **argv)
         }
         run_calls = (unsigned)count;
     }
+    const char *every = getenv("GS_PROBE_CAPTURE_EVERY");
+    if (every) {
+        char *end;
+        errno = 0;
+        unsigned long count = strtoul(every, &end, 10);
+        if (errno || end == every || *end || !count || count > MAX_CALLS) {
+            fprintf(stderr, "GS_PROBE_CAPTURE_EVERY must be between 1 and %d.\n", MAX_CALLS);
+            return 2;
+        }
+        capture_every = (unsigned)count;
+    }
     const char *option = getenv("GS_PROBE_OPTION_RANGE");
     if (option) {
         char *separator, *end;
@@ -223,7 +237,7 @@ int main(int argc, char **argv)
     int result = 0;
     for (int i = 2; i < argc; ++i) {
         size_t size = 0;
-        unsigned char *cart = read_cart(argv[i], GS_CART_8MBIT_BYTES + 1, &size);
+        unsigned char *cart = read_cart(argv[i], GS_CART_MAX_BYTES + 1, &size);
         case_number = (unsigned)(i - 1);
         printf("case=%u\n", case_number);
         if (!cart) {

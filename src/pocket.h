@@ -5,7 +5,7 @@
 #include <stdbool.h>
 
 enum {
-    CART_BASE = 0x200000, FIRMWARE_BASE = 0xff0000,
+    CART_BASE = 0x200000, CART_HIGH_BASE = 0x800000, FIRMWARE_BASE = 0xff0000,
     LINE_TICKS = 515, LINES = 199, SAMPLE_TICKS = GS_CLOCK / GS_AUDIO_RATE
 };
 
@@ -19,15 +19,16 @@ typedef struct {
 typedef struct {
     uint32_t pc, sp;
     uint32_t bank[4][4], index[3];
-    uint16_t dma_count[4];
+    uint32_t dma_source[4], dma_dest[4], dma_count[4], dma_mode[4], interrupt_nesting;
     uint16_t sr;
+    uint8_t alternate_flags;
     bool halted;
     uint64_t next;
 } gs_main_cpu;
 
 typedef struct {
     uint16_t pc, sp, ix, iy;
-    uint8_t gpr[8], gpr_alt[6], flags, a_alt, flags_alt, interrupt_mode;
+    uint8_t gpr[8], gpr_alt[6], flags, a_alt, flags_alt, interrupt_mode, i, r;
     bool enabled, halted, nmi, irq, iff1, iff2, ei_delay;
     uint64_t next;
 } gs_sound_cpu;
@@ -42,11 +43,11 @@ typedef struct {
 } gs_trace;
 
 struct gs_machine {
-    uint8_t cart[GS_CART_8MBIT_BYTES];
+    uint8_t cart[GS_CART_MAX_BYTES];
     uint8_t firmware[GS_FIRMWARE_BYTES];
     size_t cart_bytes;
     bool flash_changed;
-    unsigned flash_state;
+    unsigned flash_state[2]; /* one per chip */
     struct {
         uint8_t ram[0x4000], video[0x4000], io[0xc0];
         uint8_t pixels[GS_WIDTH * GS_HEIGHT * 3];
@@ -69,10 +70,14 @@ struct gs_machine {
 
 uint8_t gs_bus_read(gs_machine *machine, uint32_t address);
 void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value);
+bool gs_cart_offset(const gs_machine *machine, uint32_t address, size_t *offset);
 uint8_t gs_flash_read(const gs_machine *machine, size_t offset);
 void gs_flash_write(gs_machine *machine, size_t offset, uint8_t value);
 void gs_main_step(gs_machine *machine);
 void gs_sound_step(gs_machine *machine);
+uint8_t gs_sound_read(gs_machine *machine, uint16_t address);
+void gs_sound_write(gs_machine *machine, uint16_t address, uint8_t value);
+void gs_sound_port_write(gs_machine *machine);
 void gs_draw_line(gs_machine *machine, unsigned line);
 void gs_tone_sample(const gs_machine *machine, int16_t *stereo);
 

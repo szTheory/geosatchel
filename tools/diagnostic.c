@@ -13,7 +13,7 @@ int main(int argc, char **argv)
         return 2;
     }
     size_t size = 0;
-    unsigned char *cart = read_cart(argv[argc - 1], GS_CART_8MBIT_BYTES + 1, &size);
+    unsigned char *cart = read_cart(argv[argc - 1], GS_CART_MAX_BYTES + 1, &size);
     gs_machine *machine = gs_create();
     if (!cart || !machine) {
         fprintf(stderr, "Could not read cartridge or allocate machine\n");

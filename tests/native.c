@@ -737,6 +737,327 @@ static void block_cpu(gs_machine *machine)
     CHECK(cpu->halted && cpu->sp == 0x6e00 && cpu->pc == 0x4000 + sizeof(program));
 }
 
+/* Each case runs one instruction from RAM. XWA, XBC, XDE, XHL, the low flags
+   and the four RAM bytes at 0x4800 are given before and expected after. */
+typedef struct {
+    uint8_t code[6], length;
+    uint32_t before[4];
+    uint8_t flags;
+    uint32_t memory;
+    uint32_t after[4];
+    uint8_t result_flags;
+    uint32_t result_memory;
+} instruction_case;
+
+static void instruction_families(gs_machine *machine)
+{
+    static const instruction_case cases[] = {
+        /* ADC A,W and SBC A,W consume carry. */
+        {{0xc8, 0x91}, 2, {0x01ff}, 0x01, 0, {0x0101}, 0x11, 0},
+        {{0xc8, 0xb1}, 2, {0x0100}, 0x01, 0, {0x01fe}, 0x93, 0},
+        /* ADC BC,# and SBC XDE,# at word and long width. */
+        {{0xd9, 0xc9, 0xff, 0x7f}, 4, {0, 0}, 0x01, 0, {0, 0x8000}, 0x94, 0},
+        {{0xea, 0xcb, 1, 0, 0, 0}, 6, {0, 0, 0}, 0x01, 0, {0, 0, 0xfffffffe}, 0x83, 0},
+        /* RL and RR go through carry; RLC does not. SRA keeps the sign. */
+        {{0xc9, 0xea, 0x01}, 3, {0x80}, 0x01, 0, {0x01}, 0x01, 0},
+        {{0xc9, 0xeb, 0x01}, 3, {0x01}, 0x00, 0, {0x00}, 0x45, 0},
+        {{0xd9, 0xe8, 0x04}, 3, {0, 0x1234}, 0x00, 0, {0, 0x2341}, 0x01, 0},
+        {{0xea, 0xfd}, 2, {0x04, 0, 0x80000000}, 0x00, 0, {0x04, 0, 0xf8000000}, 0x80, 0},
+        /* Shift count zero means sixteen. */
+        {{0xe8, 0xee, 0x00}, 3, {0x00000003}, 0x00, 0, {0x00030000}, 0x04, 0},
+        /* MUL, MULS, DIV and DIVS across register widths. */
+        {{0xd9, 0x40}, 2, {0xffff0003, 0x0005}, 0, 0, {0x0000000f, 0x0005}, 0, 0},
+        {{0xd9, 0x48}, 2, {0x0003, 0xffff}, 0, 0, {0xfffffffd, 0xffff}, 0, 0},
+        {{0xcb, 0x50}, 2, {0x0064, 0x07}, 0, 0, {0x020e, 0x07}, 0, 0},
+        {{0xcb, 0x58}, 2, {0xff9c, 0x07}, 0, 0, {0xfef2, 0x07}, 0, 0},
+        /* Carry-flag bit operations. */
+        {{0xc9, 0x23, 0x07}, 3, {0x80}, 0x00, 0, {0x80}, 0x01, 0},
+        {{0xc9, 0x20, 0x00}, 3, {0x00}, 0x01, 0, {0x00}, 0x00, 0},
+        {{0xd9, 0x29}, 2, {0x0f, 0x8000}, 0x00, 0, {0x0f, 0x8000}, 0x01, 0},
+        {{0xc9, 0x34, 0x02}, 3, {0x00}, 0x00, 0, {0x04}, 0x50, 0},
+        {{0xc9, 0x32, 0x00}, 3, {0x01}, 0x00, 0, {0x00}, 0x00, 0},
+        /* MINC wraps inside an aligned block; MDEC wraps the other way. */
+        {{0xd8, 0x38, 0x07, 0x00}, 4, {0x0107}, 0, 0, {0x0100}, 0, 0},
+        {{0xd8, 0x3d, 0x06, 0x00}, 4, {0x0100}, 0, 0, {0x0106}, 0, 0},
+        /* MIRR, BS1F, BS1B and PAA. */
+        {{0xd9, 0x16}, 2, {0, 0x0001}, 0, 0, {0, 0x8000}, 0, 0},
+        {{0xd9, 0x0e}, 2, {0, 0x0a00}, 0, 0, {0x09, 0x0a00}, 0, 0},
+        {{0xd9, 0x0f}, 2, {0, 0x0a00}, 0, 0, {0x0b, 0x0a00}, 0, 0},
+        {{0xd9, 0x14}, 2, {0, 0x1233}, 0, 0, {0, 0x1234}, 0, 0},
+        /* EX XWA with memory is not defined; EX (XHL),BC is. */
+        {{0x93, 0x31}, 2, {0, 0x1111, 0, 0x4800}, 0, 0x2222, {0, 0x2222, 0, 0x4800}, 0, 0x1111},
+        /* Memory forms: SBC, ADC to memory, rotate, DIV. */
+        {{0x83, 0xb1}, 2, {0x10, 0, 0, 0x4800}, 0x01, 0x05, {0x0a, 0, 0, 0x4800}, 0x12, 0x05},
+        {{0x83, 0x39, 0x01}, 3, {0, 0, 0, 0x4800}, 0x01, 0x7f, {0, 0, 0, 0x4800}, 0x94, 0x81},
+        {{0x83, 0x7d}, 2, {0, 0, 0, 0x4800}, 0x00, 0x81, {0, 0, 0, 0x4800}, 0x85, 0xc0},
+        {{0x93, 0x50}, 2, {100, 0, 0, 0x4800}, 0x00, 7, {0x0002000e, 0, 0, 0x4800}, 0x00, 7},
+        /* RLD and RRD rotate digits between A and memory. */
+        {{0x83, 0x06}, 2, {0x12, 0, 0, 0x4800}, 0, 0x34, {0x13, 0, 0, 0x4800}, 0x00, 0x42},
+        {{0x83, 0x07}, 2, {0x12, 0, 0, 0x4800}, 0, 0x34, {0x14, 0, 0, 0x4800}, 0x04, 0x23},
+        /* Destination forms: carry ops, TSET and POP to memory. */
+        {{0xb3, 0x9f}, 2, {0, 0, 0, 0x4800}, 0x00, 0x80, {0, 0, 0, 0x4800}, 0x01, 0x80},
+        {{0xb3, 0xa0}, 2, {0, 0, 0, 0x4800}, 0x01, 0x00, {0, 0, 0, 0x4800}, 0x01, 0x01},
+        {{0xb3, 0x2c}, 2, {0x03, 0, 0, 0x4800}, 0x01, 0x00, {0x03, 0, 0, 0x4800}, 0x01, 0x08},
+        {{0xb3, 0xaa}, 2, {0, 0, 0, 0x4800}, 0x00, 0x00, {0, 0, 0, 0x4800}, 0x50, 0x04},
+        /* One-byte flag instructions. */
+        {{0x12}, 1, {0}, 0x01, 0, {0}, 0x00, 0},
+        {{0x12}, 1, {0}, 0x02, 0, {0}, 0x01, 0},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const instruction_case *test = &cases[i];
+        CHECK(gs_reset(machine) == GS_OK);
+        memcpy(machine->run.ram, test->code, test->length);
+        for (unsigned byte = 0; byte < 4; ++byte)
+            machine->run.ram[0x800 + byte] = (uint8_t)(test->memory >> (8 * byte));
+        gs_main_cpu *cpu = &machine->run.main;
+        cpu->pc = 0x4000;
+        cpu->sp = 0x6000;
+        cpu->sr = 0xf800 | test->flags;
+        memcpy(cpu->bank[0], test->before, sizeof(test->before));
+        gs_main_step(machine);
+        uint32_t memory = 0;
+        for (unsigned byte = 0; byte < 4; ++byte)
+            memory |= (uint32_t)machine->run.ram[0x800 + byte] << (8 * byte);
+        if (machine->run.fault.cpu != GS_CPU_NONE || cpu->pc != 0x4000u + test->length ||
+            memcmp(cpu->bank[0], test->after, sizeof(test->after)) != 0 ||
+            (cpu->sr & 0xff) != test->result_flags || memory != test->result_memory) {
+            fprintf(stderr, "case %u: xwa=%08" PRIx32 " xbc=%08" PRIx32 " xde=%08" PRIx32
+                    " flags=%02x memory=%08" PRIx32 " fault=%d\n", i, cpu->bank[0][0],
+                    cpu->bank[0][1], cpu->bank[0][2], cpu->sr & 0xff, memory,
+                    machine->run.fault.cpu);
+            exit(1);
+        }
+    }
+}
+
+static void control_instructions(gs_machine *machine)
+{
+    static const uint8_t program[] = {
+        0xee, 0x0c, 0xfc, 0xff, /* LINK XIZ,-4 */
+        0xee, 0x0d,             /* UNLK XIZ */
+        0x0c,                   /* INCF */
+        0x0d,                   /* DECF */
+        0xe8, 0x2e, 0x04,       /* LDC DMAS1,XWA */
+        0xe9, 0x2f, 0x04,       /* LDC XBC,DMAS1 */
+        0x18, 0x16, 0x19,       /* PUSH F; EX F,F'; POP F */
+        0xf3, 0x13, 0x10, 0x00, 0x33, /* LDAR XHL,$+4+16 */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram, program, sizeof(program));
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sp = 0x6000;
+    cpu->sr = 0xf8c1;
+    cpu->index[2] = UINT32_C(0x00005555);
+    cpu->bank[0][0] = UINT32_C(0x00204000);
+#define STEP() do { machine->run.now = cpu->next; gs_main_step(machine); \
+                    CHECK(machine->run.fault.cpu == GS_CPU_NONE); } while (0)
+    STEP();
+    CHECK(cpu->index[2] == 0x5ffc && cpu->sp == 0x5ff8);
+    STEP();
+    CHECK(cpu->index[2] == 0x5555 && cpu->sp == 0x6000);
+    STEP();
+    CHECK(cpu->sr == 0xf9c1);
+    STEP();
+    CHECK(cpu->sr == 0xf8c1);
+    STEP();
+    STEP();
+    CHECK(cpu->dma_source[1] == 0x204000 && cpu->bank[0][1] == 0x204000);
+    STEP();
+    STEP();
+    CHECK((cpu->sr & 0xff) == 0 && cpu->alternate_flags == 0xc1);
+    STEP();
+    CHECK((cpu->sr & 0xff) == 0xc1 && cpu->sp == 0x6000);
+    STEP();
+    CHECK(cpu->bank[0][3] == cpu->pc - 1 + 16);
+#undef STEP
+}
+
+/* Every cell of the four instruction code maps in the TLCS-900 data book.
+   A cell the manual defines must execute; a blank one must fault. */
+static bool decodes(gs_machine *machine, const uint8_t *code, size_t length)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram, code, length);
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sp = 0x6000;
+    cpu->sr = 0xf800;
+    for (unsigned i = 0; i < 4; ++i)
+        cpu->bank[0][i] = 0x4800;
+    gs_main_step(machine);
+    return machine->run.fault.cpu == GS_CPU_NONE;
+}
+
+static void code_map_coverage(gs_machine *machine)
+{
+    enum { B = 1, W = 2, L = 4 };
+    static const struct { uint8_t first, last, sizes; } registers[] = {
+        {0x03, 0x05, B | W | L}, {0x06, 0x0b, B | W}, {0x0c, 0x0d, L}, {0x0e, 0x0f, W},
+        {0x10, 0x10, B}, {0x12, 0x13, W | L}, {0x14, 0x14, W | L}, {0x16, 0x16, W},
+        {0x19, 0x19, W}, {0x1c, 0x1c, B | W}, {0x20, 0x24, B | W}, {0x28, 0x2c, B | W},
+        {0x2e, 0x2f, B | W | L}, {0x30, 0x34, B | W}, {0x38, 0x3a, W}, {0x3c, 0x3e, W},
+        {0x40, 0x5f, B | W}, {0x60, 0x6f, B | W | L}, {0x70, 0x7f, B | W},
+        {0x80, 0xaf, B | W | L}, {0xb0, 0xb7, B | W | L}, {0xb8, 0xbf, B | W},
+        {0xc0, 0xd7, B | W | L}, {0xd8, 0xdf, B | W}, {0xe0, 0xff, B | W | L}
+    }, sources[] = {
+        {0x04, 0x04, B | W}, {0x06, 0x07, B}, {0x10, 0x17, B | W}, {0x19, 0x19, B | W},
+        {0x20, 0x27, B | W | L}, {0x30, 0x6f, B | W}, {0x78, 0x7f, B | W},
+        {0x80, 0xff, B | W | L}
+    };
+    for (unsigned size = 0; size < 3; ++size) {
+        for (unsigned sub = 0; sub < 256; ++sub) {
+            bool defined = false;
+            for (unsigned i = 0; i < sizeof(registers) / sizeof(registers[0]); ++i)
+                defined |= sub >= registers[i].first && sub <= registers[i].last &&
+                           (registers[i].sizes & (1u << size));
+            /* LDC takes a control register number as its operand byte. */
+            uint8_t code[8] = {(uint8_t)(0xc9 + 0x10 * size), (uint8_t)sub,
+                               (uint8_t)(size == 0 ? 0x22 : size == 1 ? 0x20 : 0x00), 0, 0, 0};
+            if (sub >= 0x38 && sub <= 0x3e)
+                code[2] = 4; /* a power-of-two modulus less its step */
+            if (decodes(machine, code, sizeof(code)) != defined) {
+                fprintf(stderr, "register size %u sub %02x defined %d\n", size, sub, defined);
+                exit(1);
+            }
+
+            defined = false;
+            for (unsigned i = 0; i < sizeof(sources) / sizeof(sources[0]); ++i)
+                defined |= sub >= sources[i].first && sub <= sources[i].last &&
+                           (sources[i].sizes & (1u << size));
+            /* LDI and LDD forms require the XHL or XIY source. */
+            unsigned base = sub >= 0x10 && sub <= 0x13 ? 3 : 1;
+            uint8_t memory[8] = {(uint8_t)(0x80 + 0x10 * size + base), (uint8_t)sub, 0, 0x48};
+            if (decodes(machine, memory, sizeof(memory)) != defined) {
+                fprintf(stderr, "source size %u sub %02x defined %d\n", size, sub, defined);
+                exit(1);
+            }
+        }
+    }
+    for (unsigned sub = 0; sub < 256; ++sub) {
+        bool defined = sub == 0x00 || sub == 0x02 || sub == 0x04 || sub == 0x06 ||
+                       sub == 0x14 || sub == 0x16 || (sub >= 0x20 && sub <= 0x2c) ||
+                       (sub >= 0x30 && sub <= 0x37) || (sub >= 0x40 && sub <= 0x47) ||
+                       (sub >= 0x50 && sub <= 0x57) || (sub >= 0x60 && sub <= 0x67) ||
+                       sub >= 0x80;
+        uint8_t code[8] = {0xb1, (uint8_t)sub, 0, 0x48};
+        if (decodes(machine, code, sizeof(code)) != defined) {
+            fprintf(stderr, "destination sub %02x defined %d\n", sub, defined);
+            exit(1);
+        }
+    }
+    /* One-byte map. 01 and 04 belong to the original 900 CPU's mode switches. */
+    for (unsigned opcode = 0; opcode < 0x80; ++opcode) {
+        bool defined = opcode != 0x01 && opcode != 0x04 && opcode != 0x1f &&
+                       !(opcode >= 0x50 && opcode < 0x58);
+        uint8_t code[8] = {(uint8_t)opcode, 0, 0x48};
+        if (decodes(machine, code, sizeof(code)) != defined) {
+            fprintf(stderr, "opcode %02x defined %d\n", opcode, defined);
+            exit(1);
+        }
+    }
+}
+
+/* Sound drivers in commercial carts stopped on SCF and on IY loads; keep those
+   and one case from each prefixed group. */
+static void sound_cpu_groups(gs_machine *machine)
+{
+    static const uint8_t program[] = {
+        0x37,                   /* SCF */
+        0x3f,                   /* CCF */
+        0xfd, 0x21, 0x00, 0x01, /* LD IY,0100h */
+        0xfd, 0x36, 0x02, 0x81, /* LD (IY+2),81h */
+        0xfd, 0xcb, 0x02, 0x06, /* RLC (IY+2) */
+        0xfd, 0x46, 0x02,       /* LD B,(IY+2) */
+        0x21, 0x05, 0x01,       /* LD HL,0105h */
+        0x11, 0x09, 0x01,       /* LD DE,0109h */
+        0x01, 0x04, 0x00,       /* LD BC,4 */
+        0xed, 0xb8,             /* LDDR */
+        0x76,                   /* HALT */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram + 0x3000, program, sizeof(program));
+    memcpy(machine->run.ram + 0x3102, "\1\2\3\4", 4);
+    gs_sound_cpu *cpu = &machine->run.sound;
+    cpu->enabled = true;
+    cpu->sp = 0x1000;
+    for (unsigned i = 0; i < 64 && !cpu->halted; ++i) {
+        machine->run.now = cpu->next;
+        gs_sound_step(machine);
+        if (i == 0)
+            CHECK(cpu->flags & 1);
+        if (i == 1)
+            CHECK(!(cpu->flags & 1));
+        CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+    }
+    CHECK(cpu->halted && cpu->iy == 0x100);
+    CHECK(cpu->gpr[0] == 0 && cpu->gpr[1] == 0); /* BC counted down. */
+    CHECK(cpu->gpr[4] == 0x01 && cpu->gpr[5] == 0x01); /* HL walked backwards. */
+    CHECK(machine->run.ram[0x3106] == 0x03 && machine->run.ram[0x3109] == 0x04);
+}
+
+/* Games poll the scanline register to find vblank, which starts at line 152. */
+static void raster_line(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x8009) == 0);
+    uint64_t line = 515;
+    machine->run.now = line - 1;
+    CHECK(gs_bus_read(machine, 0x8009) == 0);
+    machine->run.now = line;
+    CHECK(gs_bus_read(machine, 0x8009) == 1);
+    machine->run.now = 152 * line;
+    CHECK(gs_bus_read(machine, 0x8009) == 0x98);
+    gs_bus_write(machine, 0x8009, 7);
+    CHECK(gs_bus_read(machine, 0x8009) == 0x98);
+    machine->run.now = GS_FRAME_TICKS - 1;
+    CHECK(gs_bus_read(machine, 0x8009) == 198);
+    machine->run.now = GS_FRAME_TICKS;
+    CHECK(gs_bus_read(machine, 0x8009) == 0);
+}
+
+static void large_cartridges(gs_machine *machine)
+{
+    uint8_t firmware[GS_FIRMWARE_BYTES] = {[0xff02] = 0xff};
+    uint8_t *cart = malloc(GS_CART_32MBIT_BYTES);
+    CHECK(cart);
+    for (size_t i = 0; i < GS_CART_32MBIT_BYTES; ++i)
+        cart[i] = (uint8_t)(i >> 13 | 1);
+    memset(cart + 0x1c, 0, 4);
+    cart[0x1c] = 0x40;
+    cart[0x1e] = 0x20;
+    cart[0x23] = 0x10;
+    CHECK(gs_load_color(machine, firmware, sizeof(firmware), cart,
+                        3 * GS_CART_8MBIT_BYTES) == GS_UNSUPPORTED_GEOMETRY);
+    static const size_t sizes[] = {GS_CART_16MBIT_BYTES, GS_CART_32MBIT_BYTES};
+    for (unsigned n = 0; n < 2; ++n) {
+        CHECK(gs_load_color(machine, firmware, sizeof(firmware), cart, sizes[n]) == GS_OK);
+        CHECK(gs_bus_read(machine, 0x3f0000) == cart[0x1f0000]);
+        CHECK(gs_bus_read(machine, 0x800000) == (n ? cart[0x200000] : 0xff));
+        CHECK(gs_bus_read(machine, 0x9fffff) == (n ? cart[0x3fffff] : 0xff));
+        uint32_t chip = n ? 0x800000 : 0x200000;
+        size_t start = n ? GS_CART_16MBIT_BYTES : 0;
+        gs_bus_write(machine, chip + 0x5555, 0xaa);
+        gs_bus_write(machine, chip + 0x2aaa, 0x55);
+        gs_bus_write(machine, chip + 0x5555, 0x90);
+        CHECK(gs_bus_read(machine, chip) == 0x98 && gs_bus_read(machine, chip + 1) == 0x2f);
+        if (n) /* The first chip stays in read mode. */
+            CHECK(gs_bus_read(machine, 0x200001) == cart[1]);
+        gs_bus_write(machine, chip, 0xf0);
+        static const uint8_t erase[][2] = {{0, 0xaa}, {1, 0x55}, {0, 0x80}, {0, 0xaa}, {1, 0x55}};
+        for (unsigned i = 0; i < 5; ++i)
+            gs_bus_write(machine, chip + (erase[i][0] ? 0x2aaa : 0x5555), erase[i][1]);
+        gs_bus_write(machine, chip + 0x1fa000, 0x30);
+        CHECK(gs_bus_read(machine, chip + 0x1fa000) == 0xff);
+        CHECK(gs_bus_read(machine, chip + 0x1fc000) == cart[start + 0x1fc000]);
+        CHECK(gs_flash_changed(machine));
+        size_t bytes = 0;
+        const uint8_t *image = gs_flash_image(machine, &bytes);
+        CHECK(bytes == sizes[n] && image[start + 0x1fbfff] == 0xff);
+    }
+    free(cart);
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 3);
@@ -760,6 +1081,12 @@ int main(int argc, char **argv)
     gameplay_arithmetic(machine);
     sound_indexed_operands(machine);
     block_cpu(machine);
+    instruction_families(machine);
+    control_instructions(machine);
+    code_map_coverage(machine);
+    large_cartridges(machine);
+    raster_line(machine);
+    sound_cpu_groups(machine);
     color_compatibility_palette(machine);
     power_and_battery(machine);
     sound_load_word(machine);

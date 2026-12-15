@@ -154,6 +154,11 @@ static unsigned memory_address(gs_machine *machine, unsigned opcode, uint32_t *a
         *address = *base + (offset < modulus / 2 ? offset : offset - modulus);
         return 4;
     }
+    if (mode == 3 && selector == 0x13) {                   /* PC + d16 */
+        uint32_t displacement = fetch(machine, 2);
+        *address = cpu->pc + displacement - (displacement < 0x8000 ? 0 : 0x10000);
+        return 4;
+    }
     uint32_t *base = explicit_reg32(cpu, selector);
     if (!base || mode > 5)
         return 0;
@@ -241,24 +246,6 @@ static void test_bit(gs_main_cpu *cpu, uint32_t value, unsigned bit)
     cpu->sr = (uint16_t)((cpu->sr & ~(ZERO | SUBTRACT)) | HALF_CARRY | (!set ? ZERO : 0));
 }
 
-static uint32_t shift_value(gs_main_cpu *cpu, uint32_t old, unsigned width,
-                            unsigned count, unsigned opcode)
-{
-    unsigned bits = width * 8;
-    uint32_t mask = UINT32_MAX >> (32 - bits);
-    bool right = (opcode & 1u) != 0;
-    uint32_t result = right ? old >> count : (old << count) & mask;
-    unsigned carry = count <= bits ? (old >> (right ? count - 1 : bits - count)) & CARRY : 0;
-    if (opcode == 0xed && (old >> (bits - 1))) {
-        result |= mask ^ (mask >> count);
-        if (count > bits)
-            carry = CARRY;
-    }
-    cpu->sr = (uint16_t)((cpu->sr & 0xff00) | carry |
-        ((result >> (bits - 8)) & SIGN) | (!result ? ZERO : 0) | even_parity(result));
-    return result;
-}
-
 static uint32_t add(gs_main_cpu *cpu, uint32_t lhs, uint32_t rhs,
                     unsigned carry, unsigned width)
 {
@@ -280,22 +267,28 @@ static uint32_t add(gs_main_cpu *cpu, uint32_t lhs, uint32_t rhs,
     return result;
 }
 
-static uint32_t subtract(gs_main_cpu *cpu, uint32_t lhs, uint32_t rhs, unsigned width)
+static uint32_t subtract_borrow(gs_main_cpu *cpu, uint32_t lhs, uint32_t rhs,
+                                unsigned borrow, unsigned width)
 {
     unsigned shift = 8 * (width - 1);
     uint32_t sign = UINT32_C(0x80) << shift;
-    uint32_t result = (lhs - rhs) & (UINT32_MAX >> (32 - 8 * width));
+    uint32_t result = (lhs - rhs - borrow) & (UINT32_MAX >> (32 - 8 * width));
     unsigned flags = ((result >> shift) & SIGN) | SUBTRACT;
     if (!result)
         flags |= ZERO;
-    if (width < 4 && (lhs & 0xf) < (rhs & 0xf))
+    if (width < 4 && (lhs & 0xf) < (rhs & 0xf) + borrow)
         flags |= HALF_CARRY;
     if (((lhs ^ rhs) & (lhs ^ result) & sign) != 0)
         flags |= OVERFLOW;
-    if (lhs < rhs)
+    if (lhs < (uint64_t)rhs + borrow)
         flags |= CARRY;
     cpu->sr = (uint16_t)((cpu->sr & 0xff00) | flags);
     return result;
+}
+
+static uint32_t subtract(gs_main_cpu *cpu, uint32_t lhs, uint32_t rhs, unsigned width)
+{
+    return subtract_borrow(cpu, lhs, rhs, 0, width);
 }
 
 static unsigned accept_interrupt(gs_machine *machine, unsigned priority, uint32_t vector)
@@ -313,161 +306,598 @@ static unsigned accept_interrupt(gs_machine *machine, unsigned priority, uint32_
     return 18;
 }
 
+/* One operand, so a single handler serves byte, word and long forms. */
+typedef struct {
+    uint32_t *reg;
+    unsigned shift, width;
+} gs_operand;
+
+static uint32_t width_mask(unsigned width)
+{
+    return UINT32_MAX >> (32 - 8 * width);
+}
+
+static uint32_t get(gs_operand operand)
+{
+    return (*operand.reg >> operand.shift) & width_mask(operand.width);
+}
+
+static void put(gs_operand operand, uint32_t value)
+{
+    uint32_t mask = width_mask(operand.width) << operand.shift;
+    *operand.reg = (*operand.reg & ~mask) | ((value << operand.shift) & mask);
+}
+
+/* The current-bank register named by the low three bits of a second byte. */
+static gs_operand current_register(gs_main_cpu *cpu, unsigned code, unsigned width)
+{
+    if (width > 1)
+        return (gs_operand){reg32(cpu, code & 7u), 0, width};
+    unsigned selector = current_byte(code);
+    return (gs_operand){explicit_reg32(cpu, selector), (selector & 3u) * 8, 1};
+}
+
+/* MUL and DIV name a result twice as wide as their operands. */
+static gs_operand double_register(gs_main_cpu *cpu, unsigned code, unsigned width)
+{
+    if (width == 1)
+        return (gs_operand){reg32(cpu, (code >> 1) & 3u), 0, 2};
+    return (gs_operand){reg32(cpu, code & 7u), 0, 4};
+}
+
+static int64_t as_signed(uint32_t value, unsigned width)
+{
+    uint32_t sign = UINT32_C(0x80) << (8 * (width - 1));
+    return value & sign ? (int64_t)value - ((int64_t)sign << 1) : (int64_t)value;
+}
+
+static void set_flags(gs_main_cpu *cpu, unsigned mask, unsigned flags)
+{
+    cpu->sr = (uint16_t)((cpu->sr & ~mask) | flags);
+}
+
+static unsigned sign_zero(uint32_t value, unsigned width)
+{
+    return ((value >> (8 * width - 8)) & SIGN) | (!value ? ZERO : 0);
+}
+
+/* AND, XOR and OR. Parity of a long result is undefined and left clear. */
+static uint32_t logic(gs_main_cpu *cpu, unsigned operation, uint32_t lhs, uint32_t rhs,
+                      unsigned width)
+{
+    uint32_t value = operation == 4 ? lhs & rhs : operation == 5 ? lhs ^ rhs : lhs | rhs;
+    set_flags(cpu, 0xff, sign_zero(value, width) | (operation == 4 ? HALF_CARRY : 0) |
+                         (width < 4 ? even_parity(value) : 0));
+    return value;
+}
+
+/* ADD ADC SUB SBC AND XOR OR CP, in opcode order. CP returns lhs unchanged. */
+static uint32_t alu(gs_main_cpu *cpu, unsigned operation, uint32_t lhs, uint32_t rhs,
+                    unsigned width)
+{
+    switch (operation) {
+    case 0: return add(cpu, lhs, rhs, 0, width);
+    case 1: return add(cpu, lhs, rhs, cpu->sr & CARRY, width);
+    case 2: return subtract(cpu, lhs, rhs, width);
+    case 3: return subtract_borrow(cpu, lhs, rhs, cpu->sr & CARRY, width);
+    case 7: subtract(cpu, lhs, rhs, width); return lhs;
+    default: return logic(cpu, operation, lhs, rhs, width);
+    }
+}
+
+/* RLC RRC RL RR SLA SRA SLL SRL, in opcode order. */
+static uint32_t rotate_shift(gs_main_cpu *cpu, unsigned kind, uint32_t value,
+                             unsigned width, unsigned count)
+{
+    unsigned bits = 8 * width;
+    uint32_t mask = width_mask(width);
+    unsigned carry = cpu->sr & CARRY;
+    bool right = (kind & 1u) != 0;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned out = (value >> (right ? 0 : bits - 1)) & 1u;
+        unsigned in = 0;
+        if (kind < 2)
+            in = out;                                   /* rotate */
+        else if (kind < 4)
+            in = carry;                                 /* rotate through carry */
+        else if (kind == 5)
+            in = (value >> (bits - 1)) & 1u;            /* arithmetic right */
+        value = right ? (value >> 1) | ((uint32_t)in << (bits - 1)) :
+                        ((value << 1) | in) & mask;
+        carry = out;
+    }
+    set_flags(cpu, 0xff, sign_zero(value, width) | even_parity(value) | carry);
+    return value;
+}
+
+static uint32_t multiply(uint32_t lhs, uint32_t rhs, unsigned width, bool is_signed)
+{
+    uint64_t product = is_signed ?
+        (uint64_t)(as_signed(lhs, width) * as_signed(rhs, width)) : (uint64_t)lhs * rhs;
+    return (uint32_t)product & width_mask(2 * width);
+}
+
+/* Returns the packed remainder:quotient and sets only V. */
+static uint32_t divide(gs_main_cpu *cpu, uint32_t dividend, uint32_t divisor,
+                       unsigned width, bool is_signed)
+{
+    unsigned bits = 8 * width;
+    uint32_t mask = width_mask(width);
+    uint64_t quotient, remainder;
+    bool overflow = !divisor;
+    if (!divisor) {
+        quotient = (dividend >> bits) ^ mask;
+        remainder = dividend & mask;
+    } else if (is_signed) {
+        int64_t lhs = as_signed(dividend, 2 * width), rhs = as_signed(divisor, width);
+        int64_t result = lhs / rhs;
+        int64_t limit = (int64_t)1 << (bits - 1);
+        overflow = result < -limit || result >= limit;
+        quotient = (uint64_t)result;
+        remainder = (uint64_t)(lhs % rhs);
+    } else if (width == 1 && dividend >= 512u * divisor) {
+        /* The 8-bit divider uses a complementary range on a wide overflow. */
+        unsigned residual = dividend - 512u * divisor;
+        unsigned range = 256u - divisor;
+        quotient = 511u - residual / range;
+        remainder = divisor + residual % range;
+        overflow = true;
+    } else {
+        quotient = dividend / divisor;
+        remainder = dividend % divisor;
+        overflow = quotient > mask;
+    }
+    set_flags(cpu, OVERFLOW, overflow ? OVERFLOW : 0);
+    return ((uint32_t)quotient & mask) | (((uint32_t)remainder & mask) << bits);
+}
+
+/* MUL, MULS, DIV and DIVS into a double-width register. */
+static unsigned multiply_divide(gs_main_cpu *cpu, unsigned operation, gs_operand dest,
+                                uint32_t rhs, unsigned width)
+{
+    bool is_signed = (operation & 1u) != 0;
+    if (operation < 2) {
+        put(dest, multiply(get(dest) & width_mask(width), rhs, width, is_signed));
+        if (width == 1)
+            return is_signed ? 10 : 11;
+        return is_signed ? 13 : 15;
+    }
+    put(dest, divide(cpu, get(dest), rhs, width, is_signed));
+    if (width == 1)
+        return is_signed ? 18 : 15;
+    return is_signed ? 26 : 23;
+}
+
+/* ANDCF ORCF XORCF LDCF STCF, in opcode order. Returns the new value. */
+static uint32_t carry_bit(gs_main_cpu *cpu, unsigned operation, uint32_t value, unsigned bit)
+{
+    unsigned set = (value >> bit) & 1u;
+    unsigned carry = cpu->sr & CARRY;
+    switch (operation) {
+    case 0: set_flags(cpu, CARRY, carry & set); break;
+    case 1: set_flags(cpu, CARRY, carry | set); break;
+    case 2: set_flags(cpu, CARRY, carry ^ set); break;
+    case 3: set_flags(cpu, CARRY, set); break;
+    default:
+        return carry ? value | (UINT32_C(1) << bit) : value & ~(UINT32_C(1) << bit);
+    }
+    return value;
+}
+
+static uint32_t *dma_register(gs_main_cpu *cpu, unsigned code, unsigned width)
+{
+    unsigned channel = (code >> 2) & 3u;
+    if (width == 4 && (code & 0xf3u) == 0x00)
+        return &cpu->dma_source[channel];
+    if (width == 4 && (code & 0xf3u) == 0x10)
+        return &cpu->dma_dest[channel];
+    if (width == 2 && (code & 0xf3u) == 0x20)
+        return &cpu->dma_count[channel];
+    if (width == 1 && (code & 0xf3u) == 0x22)
+        return &cpu->dma_mode[channel];
+    if (width == 2 && code == 0x3c)
+        return &cpu->interrupt_nesting;
+    return NULL;
+}
+
+/* First byte C7-CF, D7-DF or E7-EF: the operand is a register. */
+static unsigned execute_register(gs_machine *machine, unsigned opcode)
+{
+    gs_main_cpu *cpu = &machine->run.main;
+    unsigned width = 1u << ((opcode >> 4) - 0xcu);
+    bool extended = (opcode & 0x0fu) == 7;
+    unsigned x = extended;
+    unsigned selector = extended ? fetch(machine, 1) :
+                        width == 1 ? current_byte(opcode) : 0;
+    unsigned sub = fetch(machine, 1);
+    gs_operand r;
+    r.width = width;
+    r.reg = extended || width == 1 ? explicit_reg32(cpu, selector) : reg32(cpu, opcode & 7u);
+    r.shift = width == 1 ? (selector & 3u) * 8 : width == 2 ? (selector & 2u) * 8 : 0;
+    if (!r.reg)
+        return 0;
+    gs_operand current = current_register(cpu, sub, width);
+    unsigned group = sub & 0xf8u;
+
+    if (group >= 0x40 && group <= 0x58) {               /* MUL/MULS/DIV/DIVS R,r */
+        if (width == 4)
+            return 0;
+        return multiply_divide(cpu, (group - 0x40) >> 3, double_register(cpu, sub, width),
+                               get(r), width) + x;
+    }
+    if (group == 0x60 || group == 0x68) {               /* INC/DEC #3,r */
+        uint32_t step = sub & 7u ? sub & 7u : 8u;
+        uint32_t old = get(r);
+        uint32_t value = group == 0x60 ? old + step : old - step;
+        if (width == 1) {                               /* Only bytes set flags. */
+            unsigned carry = cpu->sr & CARRY;
+            if (group == 0x60)
+                add(cpu, old, step, 0, 1);
+            else
+                subtract(cpu, old, step, 1);
+            set_flags(cpu, CARRY, carry);
+        }
+        put(r, value);
+        return 2 + (width != 2 ? x : 0);
+    }
+    if (group == 0x70 || group == 0x78) {               /* SCC cc,r */
+        if (width == 4)
+            return 0;
+        put(r, condition(cpu->sr, sub));
+        return 2 + (width == 1 ? x : 0);
+    }
+    if (group == 0x88) {                                /* LD R,r */
+        put(current, get(r));
+        return 2 + x;
+    }
+    if (group == 0x98) {                                /* LD r,R */
+        put(r, get(current));
+        return 2 + x;
+    }
+    if (group == 0xa8) {                                /* LD r,#3 */
+        put(r, sub & 7u);
+        return width == 4 ? 4 + x : 2;
+    }
+    if (group == 0xb8) {                                /* EX R,r */
+        if (width == 4)
+            return 0;
+        uint32_t old = get(current);
+        put(current, get(r));
+        put(r, old);
+        return 3 + x;
+    }
+    if (group >= 0x80 && (sub & 8u) == 0) {             /* ALU R,r */
+        unsigned operation = (sub >> 4) - 8u;
+        uint32_t value = alu(cpu, operation, get(current), get(r), width);
+        if (operation != 7)
+            put(current, value);
+        if (width == 1 && (operation == 0 || operation == 2))
+            return 2;
+        return 2 + x;
+    }
+    if (sub >= 0xc8 && sub <= 0xcf) {                   /* ALU r,# */
+        unsigned operation = sub - 0xc8u;
+        uint32_t value = alu(cpu, operation, get(r), fetch(machine, width), width);
+        if (operation != 7)
+            put(r, value);
+        if (width == 4)
+            return 6 + x;
+        if (operation == 7)
+            return (width == 1 ? 3 : 4) + x;
+        return width == 1 ? 3 : 4;
+    }
+    if (group == 0xd8) {                                /* CP r,#3 */
+        if (width == 4)
+            return 0;
+        subtract(cpu, get(r), sub & 7u, width);
+        return 2 + (width == 2 ? x : 0);
+    }
+    if (group == 0xe8 || group == 0xf8) {               /* RLC..SRL #4,r or A,r */
+        unsigned count = (group == 0xf8 ? *reg32(cpu, 0) : fetch(machine, 1)) & 15u;
+        if (!count)
+            count = 16;
+        unsigned kind = sub & 7u;
+        put(r, rotate_shift(cpu, kind, get(r), width, count));
+        unsigned cost = 3 + count / 4;
+        if (width == 4)
+            return cost + x;
+        return cost + (width == 2 && kind < 2 ? x : 0);
+    }
+    if (sub >= 0x20 && sub <= 0x2c && (sub & 7u) <= 4) { /* carry and bit, #4 or A */
+        if (width == 4)
+            return 0;
+        unsigned bit = (sub & 8u ? *reg32(cpu, 0) : fetch(machine, 1)) & 15u;
+        uint32_t value = carry_bit(cpu, sub & 7u, get(r), bit);
+        if ((sub & 7u) == 4)
+            put(r, value);
+        return 3 + x;
+    }
+    if (sub >= 0x30 && sub <= 0x34) {                   /* RES SET CHG BIT TSET #4,r */
+        if (width == 4)
+            return 0;
+        uint32_t bit = fetch(machine, 1) & (8 * width - 1);
+        uint32_t value = get(r);
+        if (sub == 0x33 || sub == 0x34)
+            test_bit(cpu, value, bit);
+        if (sub == 0x30)
+            put(r, value & ~(UINT32_C(1) << bit));
+        else if (sub == 0x31 || sub == 0x34)
+            put(r, value | (UINT32_C(1) << bit));
+        else if (sub == 0x32)
+            put(r, value ^ (UINT32_C(1) << bit));
+        return (sub == 0x34 ? 4 : 3) + x;
+    }
+    if (sub >= 0x38 && sub <= 0x3e && sub != 0x3b) {    /* MINC/MDEC #,r */
+        if (width != 2)
+            return 0;
+        unsigned step = 1u << (sub & 3u);
+        unsigned limit = fetch(machine, 2);
+        unsigned modulus = (uint16_t)(limit + step);
+        if (!modulus)
+            return 0;
+        unsigned value = get(r);
+        if (sub < 0x3c)
+            value += value % modulus == limit ? 0u - limit : step;
+        else
+            value += value % modulus == 0 ? limit : 0u - step;
+        put(r, value);
+        return 5 + x;
+    }
+    switch (sub) {
+    case 0x03:                                          /* LD r,# */
+        put(r, fetch(machine, width));
+        return width == 1 ? 3 : width == 2 ? 4 : 6 + x;
+    case 0x04:                                          /* PUSH r */
+        cpu->sp -= width;                               /* PUSH XSP stores the new value. */
+        write_le(machine, cpu->sp, get(r), width);
+        return (width == 4 ? 6 : 4) + x;
+    case 0x05:                                          /* POP r */
+        put(r, read_le(machine, cpu->sp, width));
+        cpu->sp += width;
+        return (width == 4 ? 7 : 5) + x;
+    case 0x06:                                          /* CPL r */
+        if (width == 4)
+            return 0;
+        put(r, ~get(r));
+        set_flags(cpu, 0, HALF_CARRY | SUBTRACT);
+        return 2;
+    case 0x07:                                          /* NEG r */
+        if (width == 4)
+            return 0;
+        put(r, subtract(cpu, 0, get(r), width));
+        return 2;
+    case 0x08: case 0x09: case 0x0a: case 0x0b: {       /* MUL/MULS/DIV/DIVS rr,# */
+        if (width == 4)
+            return 0;
+        /* rr is the double-width register holding r. */
+        gs_operand dest = {r.reg, r.shift & 16u, 2 * width};
+        if (width == 2)
+            dest.shift = 0;
+        unsigned cost = multiply_divide(cpu, sub - 8u, dest, fetch(machine, width), width);
+        if (width == 1 && sub == 0x08)
+            cost = 12;
+        return cost + x;
+    }
+    case 0x0c: {                                        /* LINK r,d16 */
+        if (width != 4)
+            return 0;
+        uint32_t displacement = fetch(machine, 2);
+        push(machine, *r.reg, 4);
+        *r.reg = cpu->sp;
+        cpu->sp += (uint32_t)as_signed(displacement, 2);
+        return 8 + x;
+    }
+    case 0x0d:                                          /* UNLK r */
+        if (width != 4)
+            return 0;
+        cpu->sp = *r.reg;
+        *r.reg = pop(machine, 4);
+        return 7 + x;
+    case 0x0e: case 0x0f: {                             /* BS1F/BS1B A,r */
+        if (width != 2)
+            return 0;
+        unsigned value = get(r), found = 16;
+        for (unsigned i = 0; i < 16; ++i) {
+            unsigned bit = sub == 0x0e ? i : 15 - i;
+            if (value & (1u << bit)) {
+                found = bit;
+                break;
+            }
+        }
+        set_flags(cpu, OVERFLOW, found == 16 ? OVERFLOW : 0);
+        if (found < 16)
+            set_a(cpu, (uint8_t)found);
+        return 3 + x;
+    }
+    case 0x10: {                                        /* DAA r */
+        if (width != 1)
+            return 0;
+        uint8_t old = (uint8_t)get(r);
+        bool negative = (cpu->sr & SUBTRACT) != 0;
+        bool carry = (cpu->sr & CARRY) || (!negative && old > 0x99);
+        bool adjust_low = (cpu->sr & HALF_CARRY) || (!negative && (old & 15) > 9);
+        unsigned adjustment = (carry ? 0x60u : 0) + (adjust_low ? 6u : 0);
+        uint8_t value = (uint8_t)(negative ? old - adjustment : old + adjustment);
+        set_flags(cpu, SIGN | ZERO | HALF_CARRY | PARITY | CARRY,
+                  sign_zero(value, 1) | ((old ^ value) & HALF_CARRY) |
+                  even_parity(value) | (carry ? CARRY : 0));
+        put(r, value);
+        return 4 + x;
+    }
+    case 0x12:                                          /* EXTZ r */
+        if (width == 1)
+            return 0;
+        put(r, get(r) & width_mask(width / 2));
+        return 3 + (width == 4 ? x : 0);
+    case 0x13:                                          /* EXTS r */
+        if (width == 1)
+            return 0;
+        put(r, (uint32_t)as_signed(get(r) & width_mask(width / 2), width / 2));
+        return 3 + (width == 4 ? x : 0);
+    case 0x14:                                          /* PAA r */
+        if (width == 1)
+            return 0;
+        put(r, get(r) + (get(r) & 1u));
+        return 4 + x;
+    case 0x16: {                                        /* MIRR r */
+        if (width != 2)
+            return 0;
+        uint32_t value = get(r), mirrored = 0;
+        for (unsigned i = 0; i < 16; ++i)
+            mirrored |= ((value >> i) & 1u) << (15 - i);
+        put(r, mirrored);
+        return 3 + x;
+    }
+    case 0x19: {                                        /* MULA rr */
+        if (width != 2)
+            return 0;
+        uint32_t *dest = reg32(cpu, opcode & 7u), *xhl = reg32(cpu, 3);
+        if (extended)
+            dest = r.reg;
+        int64_t product = as_signed(read_le(machine, *reg32(cpu, 2), 2), 2) *
+                          as_signed(read_le(machine, *xhl, 2), 2);
+        int64_t sum = as_signed(*dest, 4) + product;
+        *dest = (uint32_t)sum;
+        *xhl -= 2;
+        set_flags(cpu, SIGN | ZERO | OVERFLOW, sign_zero(*dest, 4) |
+                  (sum != as_signed(*dest, 4) ? OVERFLOW : 0));
+        return 19 + x;
+    }
+    case 0x1c: {                                        /* DJNZ r,d8 */
+        if (width == 4)
+            return 0;
+        uint32_t remaining = (get(r) - 1) & width_mask(width);
+        put(r, remaining);
+        return decrement_branch(machine, remaining) + x;
+    }
+    case 0x2e: case 0x2f: {                             /* LDC cr,r and r,cr */
+        uint32_t *control = dma_register(cpu, fetch(machine, 1), width);
+        if (!control)
+            return 0;
+        if (sub == 0x2e)
+            *control = get(r);
+        else
+            put(r, *control);
+        return 3 + x;
+    }
+    default:
+        return 0;
+    }
+}
+
+/* First byte 80-EF with a memory source operand. */
 static unsigned load_from_memory(gs_machine *machine, unsigned opcode, unsigned width)
 {
     uint32_t address;
     unsigned mode = memory_address(machine, opcode, &address);
     if (!mode)
         return 0;
-    uint8_t sub = (uint8_t)fetch(machine, 1);
+    unsigned sub = fetch(machine, 1);
     gs_main_cpu *cpu = &machine->run.main;
-    if (sub == 0x04 && width <= 2) {                        /* PUSH (mem) */
-        push(machine, read_le(machine, address, width), width);
-        return 6 + mode - 1u;
+    unsigned group = sub & 0xf8u;
+    unsigned extra = mode - 1u;
+    gs_operand current = current_register(cpu, sub, width);
+
+    if (group == 0x20) {                                /* LD R,(mem) */
+        put(current, read_le(machine, address, width));
+        return (width == 4 ? 6 : 4) + extra;
     }
-    if (sub == 0x19 && width <= 2) {                        /* LD (nn),(mem) */
-        uint32_t dest = fetch(machine, 2);
-        write_le(machine, dest, read_le(machine, address, width), width);
-        return 8 + mode - 1u;
-    }
-    if ((sub & 0xf8) == 0x20) {
-        uint32_t value = read_le(machine, address, width);
-        if (width == 1)
-            set_byte(cpu, sub, (uint8_t)value);
-        else if (width == 2)
-            set_word(reg32(cpu, sub & 7u), (uint16_t)value);
-        else
-            *reg32(cpu, sub & 7u) = value;
-        return (width == 4 ? 6 : 4) + mode - 1u;
-    }
-    if (width <= 2 && (sub == 0x38 || sub == 0x3a)) {      /* ADD/SUB (mem),n */
-        uint32_t immediate = fetch(machine, width);
-        uint32_t old = read_le(machine, address, width);
-        uint32_t value = sub == 0x38 ? add(cpu, old, immediate, 0, width) :
-                                     subtract(cpu, old, immediate, width);
-        write_le(machine, address, value, width);
-        return 6 + width + mode - 1u;
-    }
-    if (width <= 2 && (sub & 0xfc) == 0x3c) {
-        unsigned immediate = fetch(machine, width);
-        unsigned old = read_le(machine, address, width);
-        unsigned value;
-        unsigned flags = 0;
-        switch (sub) {
-        case 0x3c: value = old & immediate; flags = HALF_CARRY; break;
-        case 0x3d: value = old ^ immediate; break;
-        case 0x3e: value = old | immediate; break;
-        default:
-            subtract(cpu, old, immediate, width);
-            return 4 + width + mode - 1u;
-        }
-        write_le(machine, address, value, width);
-        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | flags | ((value >> (8 * (width - 1))) & SIGN) |
-                             (!value ? ZERO : 0) | even_parity(value));
-        return 6 + width + mode - 1u;
-    }
-    if (width <= 2 && (sub & 0xf8) == 0x30) {              /* EX (mem),r8/r16 */
-        uint32_t old = read_le(machine, address, width);
-        if (width == 1) {
-            unsigned selector = current_byte(sub);
-            uint32_t value = *explicit_reg32(cpu, selector) >> ((selector & 3u) * 8);
-            gs_bus_write(machine, address, (uint8_t)value);
-            set_byte(cpu, sub, (uint8_t)old);
-        } else {
-            uint32_t *reg = reg32(cpu, sub & 7u);
-            write_le(machine, address, *reg, 2);
-            set_word(reg, (uint16_t)old);
-        }
-        return 6 + mode - 1u;
-    }
-    if (width == 1 && (sub & 0xf8) == 0x40) {               /* MUL r16,(mem) */
-        uint32_t *dest = reg32(cpu, (sub >> 1) & 3u);
-        set_word(dest, (uint16_t)((*dest & 0xff) * gs_bus_read(machine, address)));
-        return 13 + mode - 1u;
-    }
-    if (width == 2 && (sub & 0xf0) == 0x40) {               /* MUL/MULS r32,(mem) */
-        uint32_t *dest = reg32(cpu, sub & 7u);
-        uint32_t lhs = (uint16_t)*dest;
-        uint32_t rhs = read_le(machine, address, 2);
-        bool signed_product = (sub & 8u) != 0;
-        if (signed_product) {
-            lhs = lhs < 0x8000 ? lhs : lhs - 0x10000;
-            rhs = rhs < 0x8000 ? rhs : rhs - 0x10000;
-        }
-        *dest = lhs * rhs;
-        return (signed_product ? 14 : 16) + mode - 1u;
-    }
-    if (width <= 2 && (sub & 0xf0) == 0x60) {              /* INC/DEC n,(mem) */
-        unsigned amount = sub & 7u;
-        unsigned step = amount ? amount : 8;
-        uint16_t carry = cpu->sr & CARRY;
-        uint32_t lhs = read_le(machine, address, width);
-        uint32_t value = sub & 8u ? subtract(cpu, lhs, step, width) : add(cpu, lhs, step, 0, width);
-        cpu->sr = (uint16_t)((cpu->sr & ~CARRY) | carry);
-        write_le(machine, address, value, width);
-        return 6 + mode - 1u;
-    }
-    if (width <= 2 && sub >= 0x7c && sub <= 0x7f) {        /* SLA/SRA/SLL/SRL (mem) */
-        uint32_t old = read_le(machine, address, width);
-        write_le(machine, address, shift_value(cpu, old, width, 1, sub + 0x70u), width);
-        return 6 + mode - 1u;
-    }
-    if (width <= 2 && sub >= 0x78 && sub <= 0x7b) {        /* RLC/RRC/RL/RR (mem) */
-        unsigned bits = 8 * width;
-        uint32_t old = read_le(machine, address, width);
-        bool right = (sub & 1u) != 0;
-        unsigned carry = (old >> (right ? 0 : bits - 1)) & CARRY;
-        uint32_t incoming = sub & 2u ? cpu->sr & CARRY : carry;
-        uint32_t value = right ? (old >> 1) | (incoming << (bits - 1)) :
-                         ((old << 1) | incoming) & (UINT32_MAX >> (32 - bits));
-        write_le(machine, address, value, width);
-        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | ((value >> (bits - 8)) & SIGN) |
-                             carry | (!value ? ZERO : 0) | even_parity(value));
-        return 6 + mode - 1u;
-    }
-    if (sub >= 0x80 && (sub & 0xf0) != 0xb0) {
-        unsigned selector = width == 1 ? current_byte(sub) : 0;
-        uint32_t *reg = width == 1 ? explicit_reg32(cpu, selector) : reg32(cpu, sub & 7u);
-        unsigned shift = (selector & 3u) * 8;
-        uint32_t mask = UINT32_MAX >> (32 - 8 * width);
-        unsigned operation = sub & 0xf0;
+    if (sub >= 0x80) {                                  /* ALU R,(mem) and (mem),R */
+        unsigned operation = (sub >> 4) - 8u;
         bool to_memory = (sub & 8u) != 0;
-        uint32_t reg_value = (*reg >> shift) & mask;
-        uint32_t mem_value = read_le(machine, address, width);
-        uint32_t lhs = to_memory ? mem_value : reg_value;
-        uint32_t rhs = to_memory ? reg_value : mem_value;
+        uint32_t memory = read_le(machine, address, width);
+        uint32_t lhs = to_memory ? memory : get(current);
+        uint32_t value = alu(cpu, operation, lhs, to_memory ? get(current) : memory, width);
         unsigned cost = width == 4 ? 6 : 4;
-        uint32_t value;
-        switch (operation) {
-        case 0x80: value = add(cpu, lhs, rhs, 0, width); break;
-        case 0x90: value = add(cpu, lhs, rhs, cpu->sr & CARRY, width); break;
-        case 0xa0: value = subtract(cpu, lhs, rhs, width); break;
-        case 0xf0: subtract(cpu, lhs, rhs, width); return cost + mode - 1u;
-        default:
-            value = operation == 0xc0 ? lhs & rhs : operation == 0xd0 ? lhs ^ rhs : lhs | rhs;
-            cpu->sr = (uint16_t)((cpu->sr & 0xff00) | ((value >> (8 * (width - 1))) & SIGN) |
-                (!value ? ZERO : 0) | (operation == 0xc0 ? HALF_CARRY : 0) |
-                (width < 4 ? even_parity(value) : 0));
-            break;
+        if (operation != 7) {
+            if (to_memory) {
+                write_le(machine, address, value, width);
+                cost += width + (width == 1);
+            } else {
+                put(current, value);
+            }
         }
-        if (to_memory) {
-            write_le(machine, address, value, width);
-            cost += width;
-            if (width == 1)
-                ++cost;
-        } else {
-            *reg = (*reg & ~(mask << shift)) | value << shift;
-        }
-        return cost + mode - 1u;
+        return cost + extra;
     }
-    if (opcode < 0xa0 && !(opcode & 8u) && (sub & 0xfc) == 0x10 &&
-        ((opcode & 7u) == 3 || (opcode & 7u) == 5))
+    if (width == 4)
+        return 0;
+    if (group == 0x30) {                                /* EX (mem),R */
+        uint32_t old = read_le(machine, address, width);
+        write_le(machine, address, get(current), width);
+        put(current, old);
+        return 6 + extra;
+    }
+    if (group == 0x38) {                                /* ALU (mem),# */
+        unsigned operation = sub & 7u;
+        uint32_t immediate = fetch(machine, width);
+        uint32_t value = alu(cpu, operation, read_le(machine, address, width),
+                             immediate, width);
+        if (operation == 7)
+            return 4 + width + extra;
+        write_le(machine, address, value, width);
+        return 6 + width + extra;
+    }
+    if (group >= 0x40 && group <= 0x58) {               /* MUL/MULS/DIV/DIVS R,(mem) */
+        unsigned operation = (group - 0x40) >> 3;
+        unsigned cost = multiply_divide(cpu, operation, double_register(cpu, sub, width),
+                                        read_le(machine, address, width), width);
+        if (operation < 2)
+            cost = width == 1 ? 13 : operation ? 14 : 16;
+        return cost + extra;
+    }
+    if (group == 0x60 || group == 0x68) {               /* INC/DEC #3,(mem) */
+        uint32_t step = sub & 7u ? sub & 7u : 8u;
+        uint16_t carry = cpu->sr & CARRY;
+        uint32_t old = read_le(machine, address, width);
+        uint32_t value = group == 0x68 ? subtract(cpu, old, step, width) :
+                                         add(cpu, old, step, 0, width);
+        set_flags(cpu, CARRY, carry);
+        write_le(machine, address, value, width);
+        return 6 + extra;
+    }
+    if (group == 0x78) {                                /* RLC..SRL (mem) */
+        uint32_t old = read_le(machine, address, width);
+        write_le(machine, address, rotate_shift(cpu, sub & 7u, old, width, 1), width);
+        return 6 + extra;
+    }
+    bool indirect = opcode < 0xa0 && !(opcode & 8u);
+    if (indirect && (sub & 0xfc) == 0x10 && ((opcode & 7u) == 3 || (opcode & 7u) == 5))
         return transfer_block(machine, opcode & 7u, width, sub);
-    if (opcode < 0xa0 && !(opcode & 8u) && (sub & 0xfc) == 0x14)
+    if (indirect && (sub & 0xfc) == 0x14)
         return compare_block(machine, opcode & 7u, width, sub);
-    return 0;
+    switch (sub) {
+    case 0x04:                                          /* PUSH (mem) */
+        push(machine, read_le(machine, address, width), width);
+        return 6 + extra;
+    case 0x06: case 0x07: {                             /* RLD/RRD A,(mem) */
+        if (width != 1)
+            return 0;
+        uint32_t *xwa = reg32(cpu, 0);
+        unsigned a = *xwa & 0xff, memory = gs_bus_read(machine, address);
+        unsigned value, low;
+        if (sub == 0x06) {
+            value = ((memory << 4) | (a & 15u)) & 0xff;
+            low = memory >> 4;
+        } else {
+            value = ((memory >> 4) | (a << 4)) & 0xff;
+            low = memory & 15u;
+        }
+        a = (a & 0xf0u) | low;
+        gs_bus_write(machine, address, (uint8_t)value);
+        set_a(cpu, (uint8_t)a);
+        set_flags(cpu, SIGN | ZERO | HALF_CARRY | PARITY | SUBTRACT,
+                  sign_zero(a, 1) | even_parity(a));
+        return 12 + extra;
+    }
+    case 0x19:                                          /* LD (nn),(mem) */
+        write_le(machine, fetch(machine, 2), read_le(machine, address, width), width);
+        return 8 + extra;
+    default:
+        return 0;
+    }
 }
 
+/* First byte B0-BF or F0-F5: a memory destination operand. */
 static unsigned store_to_memory(gs_machine *machine, unsigned opcode)
 {
     gs_main_cpu *cpu = &machine->run.main;
@@ -476,582 +906,75 @@ static unsigned store_to_memory(gs_machine *machine, unsigned opcode)
     if (!mode)
         return 0;
     unsigned sub = fetch(machine, 1);
-    if (sub == 0 || sub == 2) {                            /* LD (mem),immediate */
+    unsigned extra = mode - 1u;
+    unsigned group = sub & 0xf8u;
+    unsigned bit = sub & 7u;
+
+    if (sub == 0x00 || sub == 0x02) {                   /* LD (mem),# */
         unsigned width = 1 + sub / 2;
         write_le(machine, address, fetch(machine, width), width);
-        return 5 + mode - 1u + (width == 2);
+        return 5 + extra + (width == 2);
     }
-    if (sub == 0x14 || sub == 0x16) {                      /* LD (mem),(nn) */
+    if (sub == 0x04 || sub == 0x06) {                   /* POP (mem) */
+        unsigned width = 1 + (sub == 0x06);
+        write_le(machine, address, pop(machine, width), width);
+        return 7 + extra;
+    }
+    if (sub == 0x14 || sub == 0x16) {                   /* LD (mem),(nn) */
         unsigned width = 1 + (sub & 2u) / 2;
         uint32_t source = fetch(machine, 2);
         write_le(machine, address, read_le(machine, source, width), width);
-        return 8 + mode - 1u;
+        return 8 + extra;
     }
-    switch (sub & 0xf8) {
-    case 0x20:                                             /* LDA r16,(mem) */
-        set_word(reg32(cpu, sub & 7u), (uint16_t)address);
-        return 4 + mode - 1u;
-    case 0x30:                                             /* LDA r32,(mem) */
-        *reg32(cpu, sub & 7u) = address;
-        return 4 + mode - 1u;
-    case 0x40: {                                           /* LD (mem),r8 */
-        unsigned selector = current_byte(sub);
-        uint32_t value = *explicit_reg32(cpu, selector);
-        gs_bus_write(machine, address, (uint8_t)(value >> ((selector & 3) * 8)));
-        return 4 + mode - 1u;
+    if (sub >= 0x28 && sub <= 0x2c) {                   /* carry ops A,(mem) */
+        unsigned value = gs_bus_read(machine, address);
+        unsigned number = *reg32(cpu, 0) & 7u;
+        uint32_t result = carry_bit(cpu, sub & 7u, value, number);
+        if (sub == 0x2c)
+            gs_bus_write(machine, address, (uint8_t)result);
+        return 8 + extra;
     }
-    case 0x50:                                             /* LD (mem),r16 */
-        write_le(machine, address, *reg32(cpu, sub & 7u), 2);
-        return 4 + mode - 1u;
-    case 0x60:                                             /* LD (mem),r32 */
-        write_le(machine, address, *reg32(cpu, sub & 7u), 4);
-        return 6 + mode - 1u;
-    case 0xb0: {                                           /* RES bit,(mem) */
-        uint8_t value = gs_bus_read(machine, address);
-        gs_bus_write(machine, address, (uint8_t)(value & ~(1u << (sub & 7))));
-        return 7 + mode - 1u;
-    }
-    case 0xb8: case 0xc0: {                                /* SET/CHG bit,(mem) */
-        uint8_t value = gs_bus_read(machine, address);
-        unsigned bit = 1u << (sub & 7u);
-        value = (uint8_t)((sub & 8u) ? value | bit : value ^ bit);
-        gs_bus_write(machine, address, value);
-        return 7 + mode - 1u;
-    }
-    case 0xc8: {                                           /* BIT bit,(mem) */
-        test_bit(cpu, gs_bus_read(machine, address), sub & 7u);
-        return 6 + mode - 1u;
-    }
-    default:
-        if ((sub & 0xf0) == 0xd0 || (sub & 0xf0) == 0xe0)
-            return jump_or_call(machine, sub, address) + mode - 1u;
-        if ((sub & 0xf0) == 0xf0) {                        /* RET cc */
-            if (!condition(cpu->sr, sub))
-                return 4 + mode - 1u;
-            cpu->pc = pop(machine, 4) & 0xffffff;
-            return 12 + mode - 1u;
-        }
-        return 0;
-    }
-}
-
-static unsigned execute_byte_register(gs_machine *machine, unsigned opcode)
-{
-    gs_main_cpu *cpu = &machine->run.main;
-    unsigned selector = opcode == 0xc7 ? fetch(machine, 1) : current_byte(opcode);
-    uint8_t sub = (uint8_t)fetch(machine, 1);
-    uint32_t *reg = explicit_reg32(cpu, selector);
-    if (!reg)
-    return 0;
-    unsigned shift = (selector & 3) * 8;
-    unsigned value;
-    unsigned cycles = 2;
-    if (sub == 0x04) {                                  /* PUSH r8 */
-        --cpu->sp;
-        gs_bus_write(machine, cpu->sp, (uint8_t)(*reg >> shift));
-        return 4 + (opcode == 0xc7);
-    }
-    if (sub == 0x05) {                                  /* POP r8 */
-        uint8_t loaded = gs_bus_read(machine, cpu->sp);
-        *reg = (*reg & ~(UINT32_C(0xff) << shift)) | (uint32_t)loaded << shift;
-        ++cpu->sp;
-        return 5 + (opcode == 0xc7);
-    }
-    if (sub == 0x08 || sub == 0x09) {                   /* MUL/MULS r16,n */
-        unsigned word_shift = shift & 16u;
-        int32_t lhs = (int32_t)((*reg >> word_shift) & 0xff);
-        int32_t rhs = (int32_t)fetch(machine, 1);
-        if (sub == 0x09) {
-            lhs = lhs < 0x80 ? lhs : lhs - 0x100;
-            rhs = rhs < 0x80 ? rhs : rhs - 0x100;
-        }
-        uint32_t product = (uint16_t)(lhs * rhs);
-        *reg = (*reg & ~(UINT32_C(0xffff) << word_shift)) | (product << word_shift);
-        return (sub == 0x08 ? 12 : 10) + (opcode == 0xc7);
-    }
-    if (sub == 0x0a) {                                  /* DIV r16,n */
-        unsigned word_shift = shift & 16u;
-        unsigned dividend = (uint16_t)(*reg >> word_shift);
-        unsigned divisor = fetch(machine, 1);
-        unsigned quotient, remainder;
-        if (!divisor) {
-            quotient = (dividend >> 8) ^ 0xffu;
-            remainder = dividend & 0xffu;
-        } else if (dividend >= 512u * divisor) {
-            /* The 8-bit divider uses a complementary range on a wide overflow. */
-            unsigned residual = dividend - 512u * divisor;
-            unsigned range = 256u - divisor;
-            quotient = 511u - residual / range;
-            remainder = divisor + residual % range;
-        } else {
-            quotient = dividend / divisor;
-            remainder = dividend % divisor;
-        }
-        cpu->sr = (uint16_t)((cpu->sr & ~OVERFLOW) |
-                    ((!divisor || quotient > 0xff) ? OVERFLOW : 0));
-        uint32_t packed = (remainder << 8) | (quotient & 0xffu);
-        *reg = (*reg & ~(UINT32_C(0xffff) << word_shift)) | (packed << word_shift);
-        return 15 + (opcode == 0xc7);
-    }
-    if (sub == 0x0b) {                                  /* DIVS r16,n */
-        unsigned word_shift = shift & 16u;
-        unsigned dividend_bits = (*reg >> word_shift) & 0xffffu;
-        unsigned divisor_bits = fetch(machine, 1);
-        int32_t dividend = (int32_t)dividend_bits;
-        int32_t divisor = (int32_t)divisor_bits;
-        if (dividend_bits & 0x8000u)
-            dividend -= 0x10000;
-        if (divisor_bits & 0x80u)
-            divisor -= 0x100;
-        uint32_t packed;
-        cpu->sr &= (uint16_t)~OVERFLOW;
-        if (!divisor) {
-            cpu->sr |= OVERFLOW;
-            packed = ((dividend_bits & 0xffu) << 8) | ((dividend_bits >> 8) ^ 0xffu);
-        } else {
-            int32_t quotient = dividend / divisor;
-            if (quotient < INT8_MIN || quotient > INT8_MAX)
-                cpu->sr |= OVERFLOW;
-            packed = (uint8_t)quotient | (uint32_t)(uint8_t)(dividend % divisor) << 8;
-        }
-        *reg = (*reg & ~(UINT32_C(0xffff) << word_shift)) | (packed << word_shift);
-        return 18 + (opcode == 0xc7);
-    }
-    if ((sub & 0xf8) == 0x40) {                         /* MUL current r16,r8 */
-        uint32_t *dest = reg32(cpu, (sub >> 1) & 3u);
-        uint32_t rhs = (*reg >> shift) & 0xff;
-        set_word(dest, (uint16_t)((*dest & 0xff) * rhs));
-        return 11 + (opcode == 0xc7);
-    }
-    if (sub == 0x33) {                                  /* BIT n,r8 */
-        unsigned bit = fetch(machine, 1) & 7u;
-        test_bit(cpu, *reg >> shift, bit);
-        return 3 + (opcode == 0xc7);
-    }
-    if (sub == 0x30 || sub == 0x31) {                   /* RES/SET n,r8 */
-        uint32_t bit = UINT32_C(1) << (shift + (fetch(machine, 1) & 7u));
-        *reg = sub == 0x30 ? *reg & ~bit : *reg | bit;
-        return 3 + (opcode == 0xc7);
-    }
-    if ((sub & 0xf8) == 0x88) {                        /* LD current r8,r8 */
-        set_byte(cpu, sub, (uint8_t)(*reg >> shift));
-        return 2 + (opcode == 0xc7);
-    }
-    if ((sub & 0xf8) == 0x98) {                        /* LD r8,current r8 */
-        unsigned source = current_byte(sub);
-        uint32_t rhs = *explicit_reg32(cpu, source);
-        value = (rhs >> ((source & 3u) * 8)) & 0xff;
-        *reg = (*reg & ~(UINT32_C(0xff) << shift)) | (uint32_t)value << shift;
-        return 2 + (opcode == 0xc7);
-    }
-    if ((sub & 0xf8) == 0xb8) {                        /* EX current r8,r8 */
-        unsigned dest = current_byte(sub);
-        unsigned dest_shift = (dest & 3u) * 8;
-        uint32_t *current = explicit_reg32(cpu, dest);
-        uint32_t lhs = (*current >> dest_shift) & 0xffu;
-        uint8_t rhs = (uint8_t)(*reg >> shift);
-        set_byte(cpu, sub, rhs);
-        *reg = (*reg & ~(UINT32_C(0xff) << shift)) | (lhs << shift);
-        return 3 + (opcode == 0xc7);
-    }
-    if (sub >= 0xc0 && sub <= 0xe7 && !(sub & 8u)) {    /* AND/XOR/OR */
-        unsigned dest = current_byte(sub);
-        uint8_t lhs = (uint8_t)(*explicit_reg32(cpu, dest) >> ((dest & 3u) * 8));
-        uint8_t rhs = (uint8_t)(*reg >> shift);
-        uint8_t result = (uint8_t)((sub & 0x20) ? lhs | rhs : (sub & 0x10) ? lhs ^ rhs : lhs & rhs);
-        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | (((sub & 0xf0) == 0xc0) ? HALF_CARRY : 0) |
-                             (result & SIGN) |
-                             (!result ? ZERO : 0) | even_parity(result));
-        set_byte(cpu, sub, result);
-        return 2 + (opcode == 0xc7);
-    }
-    if ((sub & 0xf0) == 0x60) {                         /* INC/DEC n,r8 */
-        unsigned amount = sub & 7u;
-        unsigned step = amount ? amount : 8;
-        uint16_t carry = cpu->sr & CARRY;
-        unsigned lhs = (*reg >> shift) & 0xff;
-        value = sub & 8u ? subtract(cpu, lhs, step, 1) : add(cpu, lhs, step, 0, 1);
-        cpu->sr = (uint16_t)((cpu->sr & ~CARRY) | carry);
-        *reg = (*reg & ~(UINT32_C(0xff) << shift)) | (uint32_t)value << shift;
-        return 2 + (opcode == 0xc7);
-    }
-    if (sub == 0x1c) {                                  /* DJNZ r8,d8 */
-        uint32_t mask = UINT32_C(0xff) << shift;
-        uint8_t remaining = (uint8_t)((*reg >> shift) - 1);
-        *reg = (*reg & ~mask) | (uint32_t)remaining << shift;
-        return decrement_branch(machine, remaining) + (opcode == 0xc7);
-    }
-    if ((sub & 0xf8) == 0xd8) {                        /* CP r8,3-bit immediate */
-        subtract(cpu, (*reg >> shift) & 0xff, sub & 7, 1);
-        return 2;
-    }
-    if ((sub & 0xf8) == 0xf0) {                         /* CP current r8,r8 */
-        unsigned dest = current_byte(sub);
-        uint8_t lhs = (uint8_t)(*explicit_reg32(cpu, dest) >> ((dest & 3u) * 8));
-        subtract(cpu, lhs, (uint8_t)(*reg >> shift), 1);
-        return 2 + (opcode == 0xc7);
-    }
-    if (sub == 0xcf) {                                  /* CP r8,n */
-        subtract(cpu, (*reg >> shift) & 0xff, fetch(machine, 1), 1);
-        return 3 + (opcode == 0xc7);
-    }
-    if ((sub & 0xf8) == 0x80 || (sub & 0xf8) == 0xa0) { /* ADD/SUB */
-        unsigned dest = current_byte(sub);
-        uint32_t *destination = explicit_reg32(cpu, dest);
-        unsigned dest_shift = (dest & 3) * 8;
-        unsigned lhs = (*destination >> dest_shift) & 0xff;
-        unsigned rhs = (*reg >> shift) & 0xff;
-        uint32_t result = (sub & 0x20) ? subtract(cpu, lhs, rhs, 1) :
-                          add(cpu, lhs, rhs, 0, 1);
-        *destination = (*destination & ~(UINT32_C(0xff) << dest_shift)) |
-                       (uint32_t)result << dest_shift;
-        return 2;
-    }
-    if (sub == 0x06) {                                  /* CPL r8 */
-        value = (uint8_t)~(*reg >> shift);
-        cpu->sr |= HALF_CARRY | SUBTRACT;
-    } else if (sub == 0x07) {                           /* NEG r8 */
-        value = subtract(cpu, 0, (*reg >> shift) & 0xff, 1);
-    } else if ((sub & 0xf0) == 0x70) {                 /* SCC cc,r8 */
-        value = condition(cpu->sr, sub);
-        cycles = 2 + (opcode == 0xc7);
-    } else if (sub == 0x10) {                           /* DAA r8 */
-        uint8_t old = (uint8_t)(*reg >> shift);
-        bool negative = (cpu->sr & SUBTRACT) != 0;
-        bool carry = (cpu->sr & CARRY) || (!negative && old > 0x99);
-        bool adjust_low = (cpu->sr & HALF_CARRY) || (!negative && (old & 15) > 9);
-        unsigned adjustment = (carry ? 0x60u : 0) + (adjust_low ? 6u : 0);
-        value = (uint8_t)(negative ? old - adjustment : old + adjustment);
-        cpu->sr = (uint16_t)((cpu->sr & ~(SIGN | ZERO | HALF_CARRY | PARITY | CARRY)) |
-                             (value & SIGN) | (!value ? ZERO : 0) |
-                             ((old ^ value) & HALF_CARRY) | even_parity(value) |
-                             (carry ? CARRY : 0));
-        cycles = 4 + (opcode == 0xc7);
-    } else if (sub >= 0xec && sub <= 0xef) {            /* SLA/SRA/SLL/SRL */
-        unsigned count = fetch(machine, 1) & 15u;
-        if (!count)
-            count = 16;
-        value = shift_value(cpu, (uint8_t)(*reg >> shift), 1, count, sub);
-        cycles = 3 + count / 4;
-    } else if (sub == 0xc8 || sub == 0xca) {            /* ADD/SUB r8,n */
-        unsigned lhs = (*reg >> shift) & 0xff;
-        unsigned rhs = fetch(machine, 1);
-        value = sub == 0xc8 ? add(cpu, lhs, rhs, 0, 1) : subtract(cpu, lhs, rhs, 1);
-        cycles = 3;
-    } else if (sub >= 0xcc && sub <= 0xce) {             /* AND/XOR/OR r8,n */
-        unsigned lhs = (*reg >> shift) & 0xff;
-        unsigned rhs = fetch(machine, 1);
-        value = sub == 0xcc ? lhs & rhs : sub == 0xcd ? lhs ^ rhs : lhs | rhs;
-        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | (sub == 0xcc ? HALF_CARRY : 0) |
-                  (value & SIGN) | (!value ? ZERO : 0) | even_parity(value));
-        cycles = 3;
-    } else if (sub == 0x03) {                           /* LD r8,8-bit immediate */
-        value = fetch(machine, 1);
-        cycles = 3;
-    } else if ((sub & 0xf8) == 0xa8) {                 /* LD r8,3-bit immediate */
-        value = sub & 7u;
-    } else {
-    return 0;
-    }
-    *reg = (*reg & ~(UINT32_C(0xff) << shift)) | (uint32_t)value << shift;
-    return cycles;
-}
-
-static uint32_t divide_signed_word(gs_main_cpu *cpu, uint32_t dividend_bits,
-                                   uint16_t divisor_bits)
-{
-    int64_t dividend = dividend_bits;
-    int32_t divisor = divisor_bits;
-    if (dividend > INT32_MAX)
-        dividend -= INT64_C(0x100000000);
-    if (divisor > INT16_MAX)
-        divisor -= 0x10000;
-    cpu->sr &= (uint16_t)~OVERFLOW;
-    if (!divisor) {
-        cpu->sr |= OVERFLOW;
-        return (dividend_bits << 16) | ((dividend_bits >> 16) ^ 0xffff);
-    }
-    int64_t quotient = dividend / divisor;
-    if (quotient < INT16_MIN || quotient > INT16_MAX)
-        cpu->sr |= OVERFLOW;
-    return (uint16_t)quotient | (uint32_t)(uint16_t)(dividend % divisor) << 16;
-}
-
-static unsigned execute_word_register(gs_machine *machine, unsigned opcode)
-{
-    gs_main_cpu *cpu = &machine->run.main;
-    unsigned selector = opcode == 0xd7 ? fetch(machine, 1) : 0;
-    uint8_t sub = (uint8_t)fetch(machine, 1);
-    uint32_t *reg = opcode == 0xd7 ? explicit_reg32(cpu, selector) : reg32(cpu, opcode & 7u);
-    if (!reg)
-    return 0;
-    unsigned shift = (selector & 2u) * 8;
-    uint16_t value;
-    unsigned cycles = 2;
-    if ((sub & 0xf8) == 0x58) {                         /* DIVS current r32,r16 */
-        uint32_t *dest = reg32(cpu, sub & 7u);
-        *dest = divide_signed_word(cpu, *dest, (uint16_t)(*reg >> shift));
-        return 26 + (opcode == 0xd7);
-    }
-    if (sub == 0x0b) {                                  /* DIVS r32,nn */
-        uint16_t divisor = (uint16_t)fetch(machine, 2);
-        *reg = divide_signed_word(cpu, *reg, divisor);
-        return 26 + (opcode == 0xd7);
-    }
-    if (sub == 0x04) {                                  /* PUSH r16 */
-        cpu->sp -= 2;
-        write_le(machine, cpu->sp, *reg >> shift, 2);
-        return 4 + (opcode == 0xd7);
-    }
-    if (sub == 0x05) {                                  /* POP r16 */
-        uint16_t loaded = (uint16_t)read_le(machine, cpu->sp, 2);
-        *reg = (*reg & ~(UINT32_C(0xffff) << shift)) | (uint32_t)loaded << shift;
-        cpu->sp += 2;
-        return 5 + (opcode == 0xd7);
-    }
-    if (sub == 0x1c) {                                  /* DJNZ r16,d8 */
-        uint16_t remaining = (uint16_t)((*reg >> shift) - 1);
-        *reg = (*reg & ~(UINT32_C(0xffff) << shift)) | (uint32_t)remaining << shift;
-        return decrement_branch(machine, remaining) + (opcode == 0xd7);
-    }
-    if (sub == 0x24) {                                  /* STCF n,r16 */
-        uint32_t mask = UINT32_C(1) << (shift + (fetch(machine, 1) & 15u));
-        *reg = (cpu->sr & CARRY) ? *reg | mask : *reg & ~mask;
-        return 3 + (opcode == 0xd7);
-    }
-    if (sub == 0x33) {                                  /* BIT n,r16 */
-        unsigned bit = fetch(machine, 1) & 15u;
-        test_bit(cpu, *reg >> shift, bit);
-        return 3 + (opcode == 0xd7);
-    }
-    if (sub == 0x08 || sub == 0x09) {                   /* MUL/MULS r32,nn */
-        unsigned immediate = fetch(machine, 2);
-        uint32_t lhs = *reg & 0xffff;
-        if (sub == 0x09) {
-            lhs = lhs < 0x8000 ? lhs : lhs - 0x10000;
-            immediate = immediate < 0x8000 ? immediate : immediate - 0x10000;
-        }
-        *reg = lhs * immediate;
-        return (sub == 0x08 ? 15 : 13) + (opcode == 0xd7);
-    }
-    if (sub == 0x0a || (sub & 0xf8) == 0x50) {          /* DIV r32,nn or DIV current r32,r16 */
-        unsigned divisor = sub == 0x0a ? fetch(machine, 2) : (uint16_t)(*reg >> shift);
-        uint32_t *dest = sub == 0x0a ? reg : reg32(cpu, sub & 7u);
-        uint32_t dividend = *dest;
-        cpu->sr &= (uint16_t)~OVERFLOW;
-        if (divisor) {
-            uint32_t quotient = dividend / divisor;
-            if (quotient > 0xffff)
-                cpu->sr |= OVERFLOW;
-            *dest = (quotient & 0xffff) | (dividend % divisor) << 16;
-        } else {
-            cpu->sr |= OVERFLOW;
-            *dest = (dividend << 16) | ((dividend >> 16) ^ 0xffff);
-        }
-        return 23 + (opcode == 0xd7);
-    }
-    if ((sub & 0xf8) == 0xd8 || sub == 0xcf) {          /* CP r16,immediate */
-        unsigned immediate = sub == 0xcf ? fetch(machine, 2) : sub & 7u;
-        subtract(cpu, (*reg >> shift) & 0xffff, immediate, 2);
-        return (sub == 0xcf ? 4 : 2) + (opcode == 0xd7);
-    }
-    if ((sub & 0xf8) == 0xf0) {                         /* CP current r16,r16 */
-        subtract(cpu, (uint16_t)*reg32(cpu, sub & 7u), (uint16_t)(*reg >> shift), 2);
-        return 2 + (opcode == 0xd7);
-    }
-    if ((sub & 0xf0) == 0x60) {                        /* INC/DEC n,r16 */
-        unsigned amount = sub & 7u;
-        unsigned step = amount ? amount : 8;
-        if (sub & 8u)
-            step = 0u - step;
-        value = (uint16_t)((*reg >> shift) + step);
-    } else if ((sub & 0xf8) == 0xa8) {                 /* LD r16,3-bit immediate */
-        value = sub & 7u;
-    } else if ((sub & 0xf8) == 0x88) {                 /* LD current r16,r16 */
-        set_word(reg32(cpu, sub & 7u), (uint16_t)(*reg >> shift));
-        return 2 + (opcode == 0xd7);
-    } else if ((sub & 0xf8) == 0x98) {                 /* LD r16,current r16 */
-        value = (uint16_t)*reg32(cpu, sub & 7u);
-        cycles += opcode == 0xd7;
-    } else if ((sub & 0xf8) == 0x80 || (sub & 0xf8) == 0xa0) { /* ADD/SUB */
-        uint32_t *dest = reg32(cpu, sub & 7u);
-        uint16_t lhs = (uint16_t)*dest, rhs = (uint16_t)(*reg >> shift);
-        uint32_t result = (sub & 0x20) ? subtract(cpu, lhs, rhs, 2) :
-                          add(cpu, lhs, rhs, 0, 2);
-        set_word(dest, (uint16_t)result);
-        return 2 + (opcode == 0xd7);
-    } else if (sub == 0x03) {                           /* LD r16,16-bit immediate */
-        value = (uint16_t)fetch(machine, 2);
-        cycles = 4;
-    } else if (sub == 0x2e || sub == 0x2f) {             /* LDC DMACn,r16 or reverse */
-        unsigned control = fetch(machine, 1);
-        if ((control & 0xf3) != 0x20)
-    return 0;
-        uint16_t *count = &cpu->dma_count[(control >> 2) & 3u];
-        if (sub == 0x2e) {
-            *count = (uint16_t)(*reg >> shift);
-            return 3 + (opcode == 0xd7);
-        }
-        value = *count;
-        cycles = 3 + (opcode == 0xd7);
-    } else if ((sub & 0xf8) == 0xc0 || (sub & 0xf8) == 0xd0 ||
-               (sub & 0xf8) == 0xe0) {                /* AND/XOR/OR */
-        uint32_t *destination = reg32(cpu, sub & 7u);
-        uint16_t lhs = (uint16_t)*destination, rhs = (uint16_t)(*reg >> shift);
-        bool is_and = (sub & 0xf8) == 0xc0;
-        uint16_t result = is_and ? lhs & rhs : (sub & 0x20) ? lhs | rhs : lhs ^ rhs;
-        set_word(destination, result);
-        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | (is_and ? HALF_CARRY : 0) |
-                             ((result >> 8) & SIGN) |
-                             (!result ? ZERO : 0) | even_parity(result));
-        return 2 + (opcode == 0xd7);
-    } else if (sub >= 0xcc && sub <= 0xce) {            /* AND/XOR/OR r16,nn */
-        uint16_t lhs = (uint16_t)(*reg >> shift), rhs = (uint16_t)fetch(machine, 2);
-        value = (uint16_t)(sub == 0xcc ? lhs & rhs : sub == 0xcd ? lhs ^ rhs : lhs | rhs);
-        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | (sub == 0xcc ? HALF_CARRY : 0) |
-                  ((value >> 8) & SIGN) | (!value ? ZERO : 0) | even_parity(value));
-        cycles = 4;
-    } else if (sub == 0xc8 || sub == 0xca) {             /* ADD/SUB r16,nn */
-        uint16_t immediate = (uint16_t)fetch(machine, 2);
-        uint16_t lhs = (uint16_t)(*reg >> shift);
-        value = (uint16_t)(sub == 0xc8 ? add(cpu, lhs, immediate, 0, 2) :
-                           subtract(cpu, lhs, immediate, 2));
-        cycles = 4;
-    } else if (sub == 0x06) {                           /* CPL r16 */
-        value = (uint16_t)~(*reg >> shift);
-        cpu->sr |= HALF_CARRY | SUBTRACT;
-    } else if (sub == 0x07) {                           /* NEG r16 */
-        value = (uint16_t)(*reg >> shift);
-        subtract(cpu, 0, value, 2);
-        value = (uint16_t)(0u - value);
-    } else if (sub == 0x12) {                           /* EXTZ r16 */
-        value = (uint8_t)(*reg >> shift);
-        cycles = 3;
-    } else if (sub == 0x13) {                           /* EXTS r16 */
-        value = (uint8_t)(*reg >> shift);
-        if (value & 0x80)
-            value |= 0xff00;
-        cycles = 3;
-    } else if ((sub & 0xf0) == 0x70) {                 /* SCC cc,r16 */
-        value = condition(cpu->sr, sub);
-    } else if ((sub & 0xeeu) == 0xe8u) {               /* RLC/RRC r16,n/A */
-        unsigned count = ((sub & 0x10u) ? *reg32(cpu, 0) : fetch(machine, 1)) & 15u;
-        if (!count)
-            count = 16;
-        uint16_t old = (uint16_t)(*reg >> shift);
-        bool right = (sub & 1u) != 0;
-        unsigned right_count = right ? count : 16 - count;
-        value = (uint16_t)((old >> right_count) | ((uint32_t)old << (16 - right_count)));
-        unsigned carry = (old >> (right ? count - 1 : 16 - count)) & CARRY;
-        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | ((value >> 8) & SIGN) |
-                             carry | (!value ? ZERO : 0) | even_parity(value));
-        cycles = 3 + count / 4 + (opcode == 0xd7);
-    } else if (sub >= 0xec && sub <= 0xef) {            /* SLA/SRA/SLL/SRL */
-        unsigned count = fetch(machine, 1) & 15u;
-        if (!count)
-            count = 16;
-        value = (uint16_t)shift_value(cpu, (uint16_t)(*reg >> shift), 2, count, sub);
-        cycles = 3 + count / 4;
-    } else {
-    return 0;
-    }
-    *reg = (*reg & ~(UINT32_C(0xffff) << shift)) | (uint32_t)value << shift;
-    return cycles;
-}
-
-static unsigned execute_long_register(gs_machine *machine, unsigned opcode)
-{
-    gs_main_cpu *cpu = &machine->run.main;
-    unsigned extra = opcode == 0xe7;
-    unsigned selector = extra ? fetch(machine, 1) : 0;
-    uint32_t *reg = extra ? explicit_reg32(cpu, selector) : reg32(cpu, opcode & 7u);
-    if (!reg)
-    return 0;
-    uint8_t sub = (uint8_t)fetch(machine, 1);
-    if (sub == 0x03) {                                  /* LD r32,nnnn */
-        *reg = fetch(machine, 4);
-        return 6 + extra;
-    }
-    if (sub == 0x04) {                                  /* PUSH r32 */
-        cpu->sp -= 4;
-        write_le(machine, cpu->sp, *reg, 4);
-        return 6 + extra;
-    }
-    if (sub == 0x05) {                                  /* POP r32 */
-        *reg = read_le(machine, cpu->sp, 4);
-        cpu->sp += 4;
-        return 7 + extra;
-    }
-    if ((sub & 0xf8) == 0x60) {                         /* INC n,r32 */
-        unsigned amount = sub & 7u;
-        *reg += amount ? amount : 8;
-        return 2 + extra;
-    }
-    if ((sub & 0xf8) == 0x68) {
-        unsigned amount = sub & 7u;
-        *reg -= amount ? amount : 8;
-        return 2 + extra;
-    }
-    if ((sub & 0xf8) == 0x88) {                         /* LD current r32,r32 */
-        *reg32(cpu, sub & 7u) = *reg;
-        return 2 + extra;
-    }
-    if ((sub & 0xf8) == 0x98) {                          /* LD r32,current r32 */
-        *reg = *reg32(cpu, sub & 7u);
-        return 2 + extra;
-    }
-    if ((sub & 0xf8) == 0xa8) {                         /* LD r32,3-bit immediate */
-        *reg = sub & 7u;
+    switch (group) {
+    case 0x20:                                          /* LDA R16,mem */
+        set_word(reg32(cpu, bit), (uint16_t)address);
         return 4 + extra;
+    case 0x30:                                          /* LDA R32,mem */
+        *reg32(cpu, bit) = address;
+        return 4 + extra;
+    case 0x40: case 0x50: case 0x60: {                  /* LD (mem),R */
+        unsigned width = 1u << ((group - 0x40) >> 4);
+        write_le(machine, address, get(current_register(cpu, sub, width)), width);
+        return (width == 4 ? 6 : 4) + extra;
     }
-    if (sub == 0x12) {                                  /* EXTZ r32 */
-        *reg &= 0xffff;
-        return 3 + extra;
+    case 0x80: case 0x88: case 0x90: case 0x98: case 0xa0: { /* carry ops #3,(mem) */
+        unsigned operation = (group - 0x80) >> 3;
+        uint32_t result = carry_bit(cpu, operation, gs_bus_read(machine, address), bit);
+        if (operation == 4)
+            gs_bus_write(machine, address, (uint8_t)result);
+        return 8 + extra;
     }
-    if (sub == 0x13) {                                  /* EXTS r32 */
-        uint32_t word = *reg & 0xffff;
-        *reg = word < 0x8000 ? word : word | UINT32_C(0xffff0000);
-        return 3 + extra;
+    case 0xa8: case 0xb0: case 0xb8: case 0xc0: {       /* TSET RES SET CHG #3,(mem) */
+        unsigned value = gs_bus_read(machine, address);
+        unsigned mask = 1u << bit;
+        if (group == 0xa8)
+            test_bit(cpu, value, bit);
+        value = group == 0xb0 ? value & ~mask : group == 0xc0 ? value ^ mask : value | mask;
+        gs_bus_write(machine, address, (uint8_t)value);
+        return (group == 0xa8 ? 10 : 7) + extra;
     }
-    if (sub == 0xc8 || sub == 0xca) {                   /* ADD/SUB r32,nnnn */
-        uint32_t rhs = fetch(machine, 4);
-        *reg = sub == 0xc8 ? add(cpu, *reg, rhs, 0, 4) : subtract(cpu, *reg, rhs, 4);
+    case 0xc8:                                          /* BIT #3,(mem) */
+        test_bit(cpu, gs_bus_read(machine, address), bit);
         return 6 + extra;
+    default:
+        break;
     }
-    if ((sub & 0xf8) == 0x80 || (sub & 0xf8) == 0xa0) { /* ADD/SUB current r32,r32 */
-        uint32_t *dest = reg32(cpu, sub & 7u);
-        *dest = (sub & 0x20) ? subtract(cpu, *dest, *reg, 4) :
-                               add(cpu, *dest, *reg, 0, 4);
-        return 2 + extra;
-    }
-    if ((sub & 0xf8) == 0xd0 || (sub & 0xf8) == 0xe0) { /* XOR/OR */
-        uint32_t *dest = reg32(cpu, sub & 7u);
-        uint32_t rhs = *reg;
-        *dest = (sub & 0x20) ? *dest | rhs : *dest ^ rhs;
-        cpu->sr = (uint16_t)((cpu->sr & 0xff00) |
-                             ((*dest >> 24) & SIGN) | (!*dest ? ZERO : 0));
-        return 2 + extra;
-    }
-    if (sub == 0xcc) {                                  /* AND r32,nnnn */
-        *reg &= fetch(machine, 4);
-        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | HALF_CARRY |
-                             ((*reg >> 24) & SIGN) | (!*reg ? ZERO : 0));
-        return 6 + extra;
-    }
-    if (sub == 0xcf) {                                  /* CP r32,nnnn */
-        subtract(cpu, *reg, fetch(machine, 4), 4);
-        return 6 + extra;
-    }
-    if ((sub & 0xf8) == 0xf0) {                          /* CP current r32,r32 */
-        subtract(cpu, *reg32(cpu, sub & 7u), *reg, 4);
-        return 2 + extra;
-    }
-    if (sub >= 0xec && sub <= 0xef) {                   /* SLA/SRA/SLL/SRL r32,n */
-        unsigned count = fetch(machine, 1) & 15u;
-        if (!count)
-            count = 16;
-        *reg = shift_value(cpu, *reg, 4, count, sub);
-        return 3 + count / 4 + extra;
+    if ((sub & 0xf0) == 0xd0 || (sub & 0xf0) == 0xe0)   /* JP/CALL cc,mem */
+        return jump_or_call(machine, sub, address) + extra;
+    if ((sub & 0xf0) == 0xf0) {                         /* RET cc */
+        if (!condition(cpu->sr, sub))
+            return 4 + extra;
+        cpu->pc = pop(machine, 4) & 0xffffff;
+        return 12 + extra;
     }
     return 0;
 }
@@ -1070,12 +993,8 @@ static unsigned execute(gs_machine *machine, uint8_t opcode)
         cpu->pc = (cpu->pc + delta) & 0xffffff;
         return 5;
     }
-    if (opcode >= 0xc7 && opcode <= 0xcf)
-        return execute_byte_register(machine, opcode);
-    if (opcode >= 0xd7 && opcode <= 0xdf)
-        return execute_word_register(machine, opcode);
-    if (opcode >= 0xe7 && opcode <= 0xef)
-        return execute_long_register(machine, opcode);
+    if (opcode >= 0xc7 && opcode <= 0xef && ((opcode & 0x0f) >= 7))
+        return execute_register(machine, opcode);
     uint32_t address;
     switch (opcode) {
     case 0x00: return 2;                                   /* NOP */
@@ -1093,6 +1012,40 @@ static unsigned execute(gs_machine *machine, uint8_t opcode)
         address = fetch(machine, 1);
         gs_bus_write(machine, address, (uint8_t)fetch(machine, 1));
         return 5;
+    case 0x09: push(machine, fetch(machine, 1), 1); return 4; /* PUSH n */
+    case 0x0c: case 0x0d: {                                /* INCF, DECF */
+        unsigned bank = (cpu->sr >> RFP_SHIFT) + (opcode == 0x0c ? 1u : 7u);
+        cpu->sr = (uint16_t)((cpu->sr & 0xf8ff) | ((bank & 7u) << RFP_SHIFT));
+        return 2;
+    }
+    case 0x12:                                             /* CCF */
+        set_flags(cpu, SUBTRACT | CARRY, (cpu->sr & CARRY) ^ CARRY);
+        return 2;
+    case 0x16: {                                           /* EX F,F' */
+        uint8_t flags = (uint8_t)cpu->sr;
+        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | cpu->alternate_flags);
+        cpu->alternate_flags = flags;
+        return 2;
+    }
+    case 0x18: push(machine, cpu->sr, 1); return 3;        /* PUSH F */
+    case 0x19:                                             /* POP F */
+        cpu->sr = (uint16_t)((cpu->sr & 0xff00) | pop(machine, 1));
+        return 4;
+    case 0x1a: cpu->pc = fetch(machine, 2); return 5;       /* JP nn (16-bit) */
+    case 0x1c:                                             /* CALL nn (16-bit) */
+        address = fetch(machine, 2);
+        push(machine, cpu->pc, 4);
+        cpu->pc = address;
+        return 9;
+    case 0xf7: {                                           /* LDX (n),n */
+        fetch(machine, 1);
+        address = fetch(machine, 1);
+        fetch(machine, 1);
+        uint8_t value = (uint8_t)fetch(machine, 1);
+        fetch(machine, 1);
+        gs_bus_write(machine, address, value);
+        return 9;
+    }
     case 0x0a:                                             /* LDW (n),nn */
         address = fetch(machine, 1);
         write_le(machine, address, fetch(machine, 2), 2);
