@@ -13,12 +13,13 @@ enum {
     GS_AUDIO_RATE = 48000,
     GS_MAX_AUDIO_FRAMES = 801,
     GS_CART_BYTES = 512 * 1024,
+    GS_CART_8MBIT_BYTES = 1024 * 1024,
     GS_FIRMWARE_BYTES = 64 * 1024
 };
 
 enum gs_button {
     GS_UP = 1, GS_DOWN = 2, GS_LEFT = 4, GS_RIGHT = 8,
-    GS_A = 16, GS_B = 32, GS_OPTION = 64, GS_BUTTONS = 127
+    GS_A = 16, GS_B = 32, GS_OPTION = 64, GS_POWER = 128, GS_BUTTONS = 255
 };
 
 typedef enum {
@@ -50,8 +51,8 @@ gs_machine *gs_create(void);
 void gs_destroy(gs_machine *machine);
 /* Copies the diagnostic image. A failure preserves the previous session. */
 gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes);
-/* Copies separately supplied firmware and a raw Color cartridge. Admission
-   checks the boot structure. A failed load preserves the previous session. */
+/* Copies separately supplied firmware and a full 4 or 8 Mbit raw Color
+   cartridge image. A failed load preserves the previous session. */
 gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmware_bytes,
                         const void *cart, size_t cart_bytes);
 gs_status gs_reset(gs_machine *machine);

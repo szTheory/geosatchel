@@ -14,7 +14,8 @@ def limit_file_size():
 
 
 def main():
-    harness, system, cart = sys.argv[1:]
+    harness, system, cart, geometry, flash_offset = sys.argv[1:]
+    flash_offset = int(flash_offset, 0)
     original = Path(cart).read_bytes()
     content = hashlib.sha256(original).digest()
     with tempfile.TemporaryDirectory(prefix="geosatchel-save-test-") as root:
@@ -29,11 +30,11 @@ def main():
         run("a", "red")
         good = backing.read_bytes()
         payload = good[72:]
-        assert good[:8] == b"GSFL\x01\x01\x01\x00"
+        assert good[:8] == b"GSFL\x01\x01" + bytes((int(geometry), 0))
         assert good[8:40] == content
         assert good[40:72] == hashlib.sha256(payload).digest()
         expected = bytearray(original)
-        expected[0x78100] = 0xfe
+        expected[flash_offset] = 0xfe
         assert payload == expected
         run("none", "red")
 
@@ -54,7 +55,7 @@ def main():
         assert list(Path(root).iterdir()) == [backing]
         run("none", "red")
         run("b", "red")
-        expected[0x78100] = 0xfc
+        expected[flash_offset] = 0xfc
         assert backing.read_bytes()[72:] == expected
     assert hashlib.sha256(Path(cart).read_bytes()).digest() == content
 

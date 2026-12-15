@@ -57,7 +57,8 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
 
 Configure with `-DGS_BUILD_LIBRETRO=ON` to build the shared core. It
 negotiates XRGB8888 video, uses the machine's frame and audio rates, and
-maps Option to RetroPad Select. The harness exercises the authored
+maps Option to RetroPad Select and the power switch to RetroPad Start.
+The harness exercises the authored
 cartridge through the shared ABI. Stock firmware and retail cartridges
 still require their own boot qualification.
 
@@ -68,11 +69,10 @@ the fixtures directory. The original firmware starts at its reset vector,
 sets a value in RAM and reads the entry address from the cartridge header
 before jumping to it. It initializes the cartridge stack in work RAM.
 The cartridge calls and returns through that stack, checks the startup
-value and responds
-to A and Right while producing video and audio. The firmware and raw Color
-cartridge admission checks cover image size, the reset and entry addresses,
-and the cartridge mode. Authentic firmware identity and commercial software
-compatibility remain unqualified.
+value and responds to A and Right while producing video and audio. The raw
+Color route checks the firmware size, reset and cartridge entry addresses,
+and cartridge mode. It accepts full 4 Mbit and 8 Mbit top-boot images and
+uses the image size to identify and map the flash chip.
 
 ```sh
 build/geosatchel-diagnostic --firmware build/fixtures/geosatchel-boot.bios \
@@ -108,7 +108,14 @@ to probe 180 calls per cartridge with Boot Witness as the final control.
 Save access is disabled by default. Set `GS_PROBE_SAVE_DIRECTORY` to an
 empty directory to isolate any saves from an existing frontend session.
 The output labels cases by argument order without printing file paths.
-Set `GS_PROBE_CALLS` to choose a run length from 1 through 3600.
+Set `GS_PROBE_CALLS` to choose a run length from 1 through 36000.
+Set `GS_PROBE_OPTION_RANGE=FIRST:LAST` to hold Option on those one-based
+calls, including both endpoints. Set `GS_PROBE_POWER_AT` to hold Power
+on one call and release it on the next. Set `GS_PROBE_INPUT` to
+comma-separated `FIRST:LAST:BUTTON` ranges for `a`, `b`, `up`, `down`,
+`left`, `right`, `option` or `power`. Ranges include both endpoints and can
+overlap to hold multiple buttons. Omit the input settings for a run
+with no buttons pressed.
 Set `GS_PROBE_CAPTURE_DIRECTORY` to an existing private directory to write
 the final frame for each case as an RGB PPM. The probe exits with an error
 if it cannot capture a requested frame and refuses to overwrite a capture.

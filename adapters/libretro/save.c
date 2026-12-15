@@ -11,8 +11,15 @@
 #include <unistd.h>
 
 /* Version, machine profile and flash geometry form the first eight bytes. */
-static const uint8_t signature[] = {'G', 'S', 'F', 'L', 1, 1, 1, 0};
-enum { DIGEST_BYTES = 32, HEADER_BYTES = sizeof(signature) + 2 * DIGEST_BYTES };
+static const uint8_t signature[] = {'G', 'S', 'F', 'L', 1, 1};
+enum { PREFIX_BYTES = sizeof(signature) + 2, DIGEST_BYTES = 32, HEADER_BYTES = PREFIX_BYTES + 2 * DIGEST_BYTES };
+
+static void save_prefix(const gs_save *save, uint8_t prefix[PREFIX_BYTES])
+{
+    memcpy(prefix, signature, sizeof(signature));
+    prefix[sizeof(signature)] = save->bytes == GS_CART_BYTES ? 1 : 2;
+    prefix[sizeof(signature) + 1] = 0;
+}
 
 static bool restore(const gs_save *save, gs_machine *machine)
 {
@@ -21,7 +28,7 @@ static bool restore(const gs_save *save, gs_machine *machine)
         return errno == ENOENT;
     struct stat info;
     if (fstat(fd, &info) || !S_ISREG(info.st_mode) ||
-        info.st_size != HEADER_BYTES + GS_CART_BYTES) {
+        info.st_size != (off_t)(HEADER_BYTES + save->bytes)) {
         close(fd);
         return false;
     }
@@ -30,19 +37,20 @@ static bool restore(const gs_save *save, gs_machine *machine)
         close(fd);
         return false;
     }
-    uint8_t header[HEADER_BYTES], digest[DIGEST_BYTES];
-    uint8_t *payload = malloc(GS_CART_BYTES);
+    uint8_t header[HEADER_BYTES], prefix[PREFIX_BYTES], digest[DIGEST_BYTES];
+    save_prefix(save, prefix);
+    uint8_t *payload = malloc(save->bytes);
     bool valid = payload && fread(header, 1, sizeof(header), file) == sizeof(header) &&
-                 memcmp(header, signature, sizeof(signature)) == 0 &&
-                 memcmp(header + sizeof(signature), save->content, DIGEST_BYTES) == 0 &&
-                 fread(payload, 1, GS_CART_BYTES, file) == GS_CART_BYTES &&
+                 memcmp(header, prefix, PREFIX_BYTES) == 0 &&
+                 memcmp(header + PREFIX_BYTES, save->content, DIGEST_BYTES) == 0 &&
+                 fread(payload, 1, save->bytes, file) == save->bytes &&
                  fgetc(file) == EOF && !ferror(file) &&
-                 lf_sha256_bytes(payload, GS_CART_BYTES, digest) &&
-                 memcmp(header + sizeof(signature) + DIGEST_BYTES, digest, DIGEST_BYTES) == 0;
+                 lf_sha256_bytes(payload, save->bytes, digest) &&
+                 memcmp(header + PREFIX_BYTES + DIGEST_BYTES, digest, DIGEST_BYTES) == 0;
     if (fclose(file))
         valid = false;
     if (valid)
-        valid = gs_flash_restore(machine, payload, GS_CART_BYTES) == GS_OK;
+        valid = gs_flash_restore(machine, payload, save->bytes) == GS_OK;
     free(payload);
     return valid;
 }
@@ -52,6 +60,9 @@ bool gs_save_open(gs_save *save, const char *directory, gs_machine *machine,
 {
     if (!directory || !*directory)
         return true;
+    if (size != GS_CART_BYTES && size != GS_CART_8MBIT_BYTES)
+        return false;
+    save->bytes = size;
     static const char prefix[] = "/geosatchel-";
     static const char suffix[] = ".gsf";
     static const char hex[] = "0123456789abcdef";
@@ -81,10 +92,10 @@ bool gs_save_flush(const gs_save *save, gs_machine *machine)
     size_t bytes = 0;
     const uint8_t *payload = gs_flash_image(machine, &bytes);
     uint8_t header[HEADER_BYTES];
-    memcpy(header, signature, sizeof(signature));
-    memcpy(header + sizeof(signature), save->content, DIGEST_BYTES);
-    if (bytes != GS_CART_BYTES ||
-        !lf_sha256_bytes(payload, bytes, header + sizeof(signature) + DIGEST_BYTES))
+    save_prefix(save, header);
+    memcpy(header + PREFIX_BYTES, save->content, DIGEST_BYTES);
+    if (bytes != save->bytes ||
+        !lf_sha256_bytes(payload, bytes, header + PREFIX_BYTES + DIGEST_BYTES))
         return false;
     static const char suffix[] = ".tmp.XXXXXX";
     size_t length = strlen(save->path);

@@ -37,10 +37,13 @@ if(BUILD_TESTING)
     set(boot_rom "${fixture_dir}/geosatchel-boot.bios")
     set(boot_cart "${fixture_dir}/boot-witness.ngc")
     set(progress_cart "${fixture_dir}/progress-witness.ngc")
-    add_custom_command(OUTPUT "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}" "${progress_cart}"
+    set(progress_8mbit_cart "${fixture_dir}/progress-8mbit-witness.ngc")
+    add_custom_command(OUTPUT "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
+        "${progress_cart}" "${progress_8mbit_cart}"
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-fixtures.py" "${fixture_dir}"
         DEPENDS tests/make-fixtures.py VERBATIM)
-    add_custom_target(gs-fixtures ALL DEPENDS "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}" "${progress_cart}")
+    add_custom_target(gs-fixtures ALL DEPENDS "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
+        "${progress_cart}" "${progress_8mbit_cart}")
     add_executable(gs-native-test tests/native.c)
     target_include_directories(gs-native-test PRIVATE src sdk/consumer)
     target_link_libraries(gs-native-test PRIVATE geosatchel)

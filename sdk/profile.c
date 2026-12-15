@@ -27,7 +27,7 @@ lf_status lf_geosatchel_profile(const char *configuration, lf_profile *out)
     *out = (lf_profile){
         .struct_size = sizeof(*out), .profile_id = LF_GEOSATCHEL_PROFILE,
         .core_id = "geosatchel", .build_id = GS_LIBFUTURO_BUILD_ID,
-        .api_revision = 1, .behavior_revision = 1, .input_mask = GS_BUTTONS,
+        .api_revision = 1, .behavior_revision = 1, .input_mask = GS_BUTTONS & ~GS_POWER,
         .max_work_units = 1, .max_guest_units = 1, .atomic_quantum_units = 1,
         .time_unit = LF_TIME_FRAME, .input_sampling = LF_INPUT_AT_ADVANCE_START,
         .video_format = LF_VIDEO_RGB24, .video_width = GS_WIDTH,
@@ -63,7 +63,7 @@ void lf_geosatchel_destroy(lf_geosatchel_state *state)
 
 lf_status lf_geosatchel_input(lf_geosatchel_state *state, const lf_input *input)
 {
-    if (input->struct_size != sizeof(*input) || (input->buttons & ~(uint32_t)GS_BUTTONS))
+    if (input->struct_size != sizeof(*input) || (input->buttons & ~(uint32_t)(GS_BUTTONS & ~GS_POWER)))
         return LF_INVALID_ARGUMENT;
     state->buttons = input->buttons;
     return LF_OK;

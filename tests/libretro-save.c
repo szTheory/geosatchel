@@ -1,4 +1,5 @@
 #include <libretro.h>
+#include "geosatchel.h"
 #include "read-cart.h"
 
 #include <string.h>
@@ -43,7 +44,7 @@ int main(int argc, char **argv)
     button = strcmp(argv[4], "a") == 0 ? RETRO_DEVICE_ID_JOYPAD_A :
              strcmp(argv[4], "b") == 0 ? RETRO_DEVICE_ID_JOYPAD_B : UINT32_MAX;
     size_t size = 0;
-    unsigned char *cart = read_cart(argv[3], 512 * 1024 + 1, &size);
+    unsigned char *cart = read_cart(argv[3], GS_CART_8MBIT_BYTES + 1, &size);
     if (!cart)
         return 2;
     retro_set_environment(environment);

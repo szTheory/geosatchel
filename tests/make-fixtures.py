@@ -114,6 +114,8 @@ def boot_pair():
         "40 80 01 ff 00 "  # Default user interrupt handler: RETI
         "f1 cc 6f 60 "     # INT4 (vertical blank)
         "f1 d0 6f 60 "     # INT5 (sound CPU)
+        "f1 d4 6f 60 "     # INTT0
+        "f1 d8 6f 60 "     # INTT1
     )
     bootstrap += store(0x6f84, 0x40) + store(0x6f87, 1)  # Cold power-on, English.
     bootstrap += store(0x6f91, 0x10) + store(0x6f95, 0x10)
@@ -125,7 +127,10 @@ def boot_pair():
     bootstrap = bytes((0x60, len(bootstrap))) + bootstrap + b"\x01"  # JR F,trap
     firmware[0x100:0x100 + len(bootstrap)] = bootstrap
     firmware[0x180] = 0x07
-    for vector, stub, user_vector in ((0xff2c, 0x190, 0xcc), (0xff30, 0x1b0, 0xd0)):
+    for vector, stub, user_vector in (
+        (0xff2c, 0x190, 0xcc), (0xff30, 0x1b0, 0xd0),
+        (0xff40, 0x440, 0xd4), (0xff44, 0x460, 0xd8),
+    ):
         # Preserve XWA and the original interrupt stack while transferring
         # control to the cartridge's user vector. Its handler ends with RETI.
         dispatch = b"\x38"  # PUSH XWA
@@ -157,12 +162,11 @@ def boot_pair():
     return firmware, cart
 
 
-def progress_pair(cart):
+def progress_pair(cart, slot=0x278100):
     cart = bytearray(cart)
     # Write different flash values for A and B, then display the programmed
     # state by reading through the cartridge bus in the same guest program.
     entry = 0x1000
-    slot = 0x278100
     irq = bytearray()
     for button, value in ((0x10, 0xfe), (0x20, 0xfc)):
         program = (store(0x205555, 0xaa) + store(0x202aaa, 0x55) +
@@ -170,7 +174,8 @@ def progress_pair(cart):
         irq += bytes.fromhex("c1 b0 00 21 c9 cc") + bytes((button, 0x66, len(program)))
         irq += program
     red = store(0x83e0, 0x0f)
-    show = bytes.fromhex("c2 00 81 27 21 c9 cc 01") + bytes((0x6e, len(red))) + red
+    show = b"\xc2" + slot.to_bytes(3, "little") + bytes.fromhex("21 c9 cc 01")
+    show += bytes((0x6e, len(red))) + red
     irq += show + bytes((0x07,))
     code = bytes.fromhex("47 00 70 00 00") + show  # LD XSP,$7000; show restored value
     code += bytes.fromhex("40 00 02 20 00 f1 cc 6f 60")  # Install INT4 handler.
@@ -189,3 +194,5 @@ if __name__ == "__main__":
     (root / "geosatchel-boot.bios").write_bytes(bios)
     (root / "boot-witness.ngc").write_bytes(cart)
     (root / "progress-witness.ngc").write_bytes(progress_pair(cart))
+    full_cart = cart + b"\xff" * len(cart)
+    (root / "progress-8mbit-witness.ngc").write_bytes(progress_pair(full_cart, 0x2fa100))

@@ -89,6 +89,27 @@ static void flash(gs_machine *machine, const unsigned char *cart, size_t size)
     CHECK(gs_bus_read(machine, 0x278100) == 0x35);
     CHECK(gs_bus_read(machine, 0x280000) == 0xff);
     CHECK(gs_bus_read(machine, 0x800000) == 0xff);
+    gs_flash_mark_saved(machine);
+    gs_bus_write(machine, 0x205555, 0x90); /* An ID command needs the unlock. */
+    CHECK(gs_bus_read(machine, CART_BASE) == cart[0]);
+    gs_bus_write(machine, 0x205555, 0xaa);
+    gs_bus_write(machine, 0x202aaa, 0x55);
+    gs_bus_write(machine, 0x205555, 0x90);
+    static const uint8_t flash_id[] = {0x98, 0xab, 0x02, 0x80};
+    for (unsigned i = 0; i < sizeof(flash_id); ++i) {
+        CHECK(gs_bus_read(machine, CART_BASE + i) == flash_id[i]);
+        CHECK(gs_bus_read(machine, CART_BASE + 0x7c000 + i) == flash_id[i]);
+    }
+    size_t image_bytes;
+    const uint8_t *image = gs_flash_image(machine, &image_bytes);
+    CHECK(image_bytes == size && memcmp(image, cart, sizeof(flash_id)) == 0);
+    CHECK(!gs_flash_changed(machine));
+    gs_bus_write(machine, 0x205555, 0xaa);
+    gs_bus_write(machine, 0x202aaa, 0x55);
+    CHECK(gs_bus_read(machine, CART_BASE) == flash_id[0]);
+    gs_bus_write(machine, 0x205555, 0xf0);
+    CHECK(gs_bus_read(machine, CART_BASE) == cart[0]);
+    CHECK(!gs_flash_changed(machine));
     for (unsigned sector = 0; sector + 1 < sizeof(edges) / sizeof(edges[0]); ++sector) {
         CHECK(gs_load_diagnostic(machine, cart, size) == GS_OK);
         gs_bus_write(machine, 0x205555, 0xaa);
@@ -104,6 +125,196 @@ static void flash(gs_machine *machine, const unsigned char *cart, size_t size)
         CHECK(gs_reset(machine) == GS_OK);
         CHECK(gs_bus_read(machine, 0x200000 + edges[sector]) == 0xff);
     }
+
+    uint8_t *wide = malloc(GS_CART_8MBIT_BYTES);
+    CHECK(wide);
+    memcpy(wide, cart, GS_CART_BYTES);
+    memcpy(wide + GS_CART_BYTES, cart, GS_CART_BYTES);
+    memset(wide + 0x1c, 0, 4);
+    wide[0x1c] = 0x40;
+    wide[0x1e] = 0x20;
+    wide[0x23] = 0x10;
+    uint8_t firmware[GS_FIRMWARE_BYTES] = {[0xff02] = 0xff};
+    CHECK(gs_load_color(machine, firmware, sizeof(firmware), wide, GS_CART_8MBIT_BYTES) == GS_OK);
+    gs_bus_write(machine, 0x205555, 0xaa);
+    gs_bus_write(machine, 0x202aaa, 0x55);
+    gs_bus_write(machine, 0x205555, 0x90);
+    CHECK(gs_bus_read(machine, 0x200001) == 0x2c && gs_bus_read(machine, 0x2fc001) == 0x2c);
+    CHECK(gs_bus_read(machine, 0x27c001) == wide[0x7c001]);
+    gs_bus_write(machine, 0x205555, 0xf0);
+    gs_bus_write(machine, 0x205555, 0xaa);
+    gs_bus_write(machine, 0x202aaa, 0x55);
+    gs_bus_write(machine, 0x205555, 0x80);
+    gs_bus_write(machine, 0x205555, 0xaa);
+    gs_bus_write(machine, 0x202aaa, 0x55);
+    gs_bus_write(machine, 0x2fa000, 0x30);
+    for (size_t offset = 0; offset < GS_CART_8MBIT_BYTES; ++offset) {
+        uint8_t expected = offset >= 0xfa000 && offset < 0xfc000 ? 0xff : wide[offset];
+        CHECK(gs_bus_read(machine, (uint32_t)(CART_BASE + offset)) == expected);
+    }
+    CHECK(gs_flash_restore(machine, wide, GS_CART_BYTES) == GS_INVALID_ARGUMENT);
+    CHECK(gs_flash_changed(machine) && gs_flash_restore(machine, wide, GS_CART_8MBIT_BYTES) == GS_OK);
+    CHECK(!gs_flash_changed(machine) && gs_bus_read(machine, 0x2fa001) == wide[0xfa001]);
+    free(wide);
+}
+
+static void color_compatibility_palette(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    gs_bus_write(machine, 0x8004, 32);
+    gs_bus_write(machine, 0x8118, 0x81);
+    gs_bus_write(machine, 0x8012, 2);
+    gs_bus_write(machine, 0x83e2, 0x21); /* Background 1 is RGB 112200. */
+    gs_bus_write(machine, 0x83f4, 0x43); /* Outside-window color 2 is RGB 334400. */
+    gs_bus_write(machine, 0xa011, 0x40); /* Tile 1 starts with pixel value 1. */
+    gs_bus_write(machine, 0x9000, 1);    /* Scroll plane 1, second palette, at x=0. */
+    gs_bus_write(machine, 0x9001, 0x20);
+    gs_bus_write(machine, 0x9802, 1);    /* Scroll plane 2, first palette, at x=8. */
+    gs_bus_write(machine, 0x8800, 1);    /* Foreground sprite, second palette, at x=16. */
+    gs_bus_write(machine, 0x8801, 0x38);
+    gs_bus_write(machine, 0x8802, 16);
+    gs_bus_write(machine, 0x810d, 5);
+    gs_bus_write(machine, 0x8111, 6);
+    gs_bus_write(machine, 0x8105, 7);
+    gs_bus_write(machine, 0x8283, 0x0f); /* Normal color mode sentinel for plane 1. */
+    gs_bus_write(machine, 0x83ba, 0x0f);
+    gs_bus_write(machine, 0x83cd, 0x0f);
+    gs_bus_write(machine, 0x839e, 0xf0);
+
+    gs_bus_write(machine, 0x87e2, 0x80);
+    CHECK(gs_bus_read(machine, 0x87e2) == 0);
+    gs_draw_line(machine, 0);
+    const uint8_t *rgb = machine->run.pixels;
+    static const uint8_t red[] = {255, 0, 0}, green[] = {0, 255, 0}, blue[] = {0, 0, 255};
+    static const uint8_t background[] = {17, 34, 0}, outside[] = {51, 68, 0};
+    CHECK(memcmp(rgb, blue, 3) == 0);
+
+    gs_bus_write(machine, 0x87f0, 0xaa);
+    gs_bus_write(machine, 0x87e2, 0xff);
+    CHECK(gs_bus_read(machine, 0x87e2) == 0x80);
+    gs_draw_line(machine, 0);
+    CHECK(memcmp(rgb, red, 3) == 0);
+    CHECK(memcmp(rgb + 3 * 8, blue, 3) == 0);
+    CHECK(memcmp(rgb + 3 * 16, green, 3) == 0);
+    CHECK(memcmp(rgb + 3 * 17, background, 3) == 0);
+    CHECK(memcmp(rgb + 3 * 32, outside, 3) == 0);
+}
+
+static void sound_load_word(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    static const uint8_t program[] = {
+        0x2a, 0x50, 0x01,        /* LD HL,($0150) */
+        0xed, 0x63, 0x52, 0x01,  /* LD ($0152),HL */
+        0xed, 0x4b, 0x52, 0x01   /* LD BC,($0152) */
+    };
+    memcpy(machine->run.ram + 0x3000, program, sizeof(program));
+    gs_bus_write(machine, 0x7150, 0x37);
+    gs_bus_write(machine, 0x7151, 0xa1);
+    gs_bus_write(machine, 0xb9, 0x55);
+    gs_sound_cpu *cpu = &machine->run.sound;
+    cpu->flags = 0xd7;
+    gs_sound_step(machine);
+    CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+    CHECK(cpu->pc == 3 && cpu->next == 32 && cpu->flags == 0xd7);
+    CHECK(cpu->gpr[4] == 0xa1 && cpu->gpr[5] == 0x37);
+    machine->run.now = cpu->next;
+    gs_sound_step(machine);
+    CHECK(cpu->pc == 7 && cpu->next == 72 && cpu->flags == 0xd7);
+    CHECK(gs_bus_read(machine, 0x7152) == 0x37 && gs_bus_read(machine, 0x7153) == 0xa1);
+    machine->run.now = cpu->next;
+    gs_sound_step(machine);
+    CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+    CHECK(cpu->pc == 11 && cpu->next == 112 && cpu->flags == 0xd7);
+    CHECK(cpu->gpr[0] == 0xa1 && cpu->gpr[1] == 0x37);
+}
+
+static void power_and_battery(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sp = 0x7000;
+    gs_bus_write(machine, 0x4000, 0x05); /* HALT */
+    gs_bus_write(machine, 0x4001, 0x05);
+    gs_bus_write(machine, 0x4002, 0x05);
+    gs_bus_write(machine, 0x4100, 0x07); /* RETI */
+    gs_bus_write(machine, 0x4200, 0x07);
+    const uint8_t power_vector[4] = {0x00, 0x41, 0x00, 0x00};
+    const uint8_t adc_vector[4] = {0x00, 0x42, 0x00, 0x00};
+    uint8_t saved_power[4], saved_adc[4];
+    memcpy(saved_power, machine->firmware + 0xff20, sizeof(saved_power));
+    memcpy(saved_adc, machine->firmware + 0xff70, sizeof(saved_adc));
+    memcpy(machine->firmware + 0xff20, power_vector, sizeof(power_vector));
+    memcpy(machine->firmware + 0xff70, adc_vector, sizeof(adc_vector));
+
+    gs_frame frame;
+    CHECK(gs_run_frame(machine, GS_POWER | GS_A, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0xb0) == GS_A && gs_bus_read(machine, 0xb1) == 3);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(cpu->halted && machine->run.trace.irq_count == 0);
+    gs_bus_write(machine, 0xb3, 4);
+    CHECK(gs_run_frame(machine, GS_POWER, &frame) == GS_OK);
+    CHECK(cpu->halted && machine->run.trace.irq_count == 0);
+    uint64_t released = frame.ticks;
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0xb1) == 2);
+    CHECK(machine->run.trace.irq_count == 1 && machine->run.trace.irq_tick == released);
+    CHECK(machine->run.trace.irq_pc == 0x4100);
+    CHECK(cpu->halted && cpu->pc == 0x4002 && cpu->sr == 0xf800 && cpu->sp == 0x7000);
+
+    cpu->sr = 0x8800;
+    gs_bus_write(machine, 0x70, 0xe0); /* Latch priority 6, with no pending interrupt. */
+    CHECK(gs_bus_read(machine, 0x70) == 0x60);
+    gs_bus_write(machine, 0x6d, 4); /* Start a fast single conversion on AN0. */
+    CHECK((gs_bus_read(machine, 0x6d) & 0xc0) == 0x40);
+    uint64_t conversion_started = frame.ticks;
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(machine->run.trace.irq_count == 2);
+    CHECK(machine->run.trace.irq_tick == conversion_started + 160);
+    CHECK(machine->run.trace.irq_pc == 0x4200);
+    CHECK(cpu->halted && cpu->pc == 0x4003 && cpu->sr == 0x8800 && cpu->sp == 0x7000);
+    CHECK((gs_bus_read(machine, 0x6d) & 0xc0) == 0x80);
+    CHECK(gs_bus_read(machine, 0x60) == 0xff && gs_bus_read(machine, 0x61) == 0xff);
+    CHECK((gs_bus_read(machine, 0x6d) & 0xc0) == 0);
+    memcpy(machine->firmware + 0xff20, saved_power, sizeof(saved_power));
+    memcpy(machine->firmware + 0xff70, saved_adc, sizeof(saved_adc));
+}
+
+static void main_timers(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sp = 0x7000;
+    cpu->sr = 0x8800;
+    cpu->halted = true;
+    gs_bus_write(machine, 0x4000, 0x05); /* HALT after each return. */
+    gs_bus_write(machine, 0x4001, 0x05);
+    static const uint8_t timer0_handler[] = {0xc1, 0x00, 0x43, 0x61, 0x07}; /* INC 1,($4300); RETI */
+    static const uint8_t timer1_handler[] = {0xc1, 0x01, 0x43, 0x61, 0x07}; /* INC 1,($4301); RETI */
+    memcpy(machine->run.ram + 0x100, timer0_handler, sizeof(timer0_handler));
+    memcpy(machine->run.ram + 0x200, timer1_handler, sizeof(timer1_handler));
+    static const uint8_t vectors[] = {0x00, 0x41, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00};
+    uint8_t saved_vectors[sizeof(vectors)];
+    memcpy(saved_vectors, machine->firmware + 0xff40, sizeof(vectors));
+    memcpy(machine->firmware + 0xff40, vectors, sizeof(vectors));
+
+    gs_bus_write(machine, 0x73, 0xbb);
+    CHECK(gs_bus_read(machine, 0x73) == 0x33); /* Software cannot set pending flags. */
+    gs_bus_write(machine, 0x22, 30);
+    gs_bus_write(machine, 0x23, 40);
+    gs_bus_write(machine, 0x24, 0x0b); /* Independent clocks, both every 2048 ticks. */
+    gs_bus_write(machine, 0x20, 0x83);
+    gs_frame frame;
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x4300) == 1 && gs_bus_read(machine, 0x4301) == 1);
+    CHECK(machine->run.trace.irq_count == 2 && machine->run.trace.irq_tick == 81920);
+    CHECK(gs_bus_read(machine, 0x73) == 0x33 && cpu->sp == 0x7000);
+    gs_bus_write(machine, 0x20, 0x80);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(machine->run.trace.irq_count == 2);
+    memcpy(machine->firmware + 0xff40, saved_vectors, sizeof(vectors));
 }
 
 static void sound_timer(gs_machine *machine)
@@ -256,6 +467,226 @@ static void startup_cpu(gs_machine *machine)
     CHECK(machine->run.main.halted && machine->run.main.pc == 0x4000 + sizeof(program) - 1);
 }
 
+static void decimal_adjust(gs_machine *machine)
+{
+    static const struct {
+        uint8_t code[3];
+        uint8_t length, before, flags, after, result_flags;
+    } cases[] = {
+        {{0xc9, 0x10}, 2, 0x6c, 0x00, 0x72, 0x14}, /* 59 + 13 */
+        {{0xc9, 0x10}, 2, 0x0f, 0x12, 0x09, 0x06}, /* 10 - 1 */
+        {{0xc9, 0x10}, 2, 0xff, 0x93, 0x99, 0x87}, /* 0 - 1 */
+        {{0xc7, 0xe0, 0x10}, 3, 0x9a, 0x00, 0x00, 0x55} /* 99 + 1 */
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        CHECK(gs_reset(machine) == GS_OK);
+        memcpy(machine->run.ram, cases[i].code, cases[i].length);
+        gs_main_cpu *cpu = &machine->run.main;
+        cpu->pc = 0x4000;
+        cpu->sr = 0xf800 | cases[i].flags;
+        cpu->bank[0][0] = UINT32_C(0x12345600) | cases[i].before;
+        gs_main_step(machine);
+        CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+        CHECK(cpu->pc == 0x4000u + cases[i].length && cpu->next == 2u + cases[i].length);
+        CHECK(cpu->bank[0][0] == (UINT32_C(0x12345600) | cases[i].after));
+        CHECK(cpu->sr == (0xf800 | cases[i].result_flags));
+    }
+}
+
+static void byte_set_condition(gs_machine *machine)
+{
+    static const uint8_t program[] = {
+        0xc9, 0x76,       /* SCC Z,A */
+        0xc7, 0xe5, 0x7e /* SCC NZ,B using an explicit register selector */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram, program, sizeof(program));
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sr = 0xf8d7;
+    cpu->bank[0][0] = UINT32_C(0x123456aa);
+    cpu->bank[0][1] = UINT32_C(0x89abcdef);
+    gs_main_step(machine);
+    CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+    CHECK(cpu->pc == 0x4002 && cpu->next == 2 && cpu->sr == 0xf8d7);
+    CHECK(cpu->bank[0][0] == UINT32_C(0x12345601));
+    machine->run.now = cpu->next;
+    gs_main_step(machine);
+    CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+    CHECK(cpu->pc == 0x4005 && cpu->next == 5 && cpu->sr == 0xf8d7);
+    CHECK(cpu->bank[0][1] == UINT32_C(0x89ab00ef));
+}
+
+static void word_register_and(gs_machine *machine)
+{
+    static const uint8_t program[] = {
+        0xd7, 0x02, 0xc4, /* AND IX,QWA0 */
+        0xdc, 0xc1        /* AND BC,IX */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram, program, sizeof(program));
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sr = 0xf803;
+    cpu->index[0] = UINT32_C(0x1234c103);
+    cpu->bank[0][0] = UINT32_C(0x81002222);
+    cpu->bank[0][1] = UINT32_C(0x56784002);
+    gs_main_step(machine);
+    CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+    CHECK(cpu->pc == 0x4003 && cpu->next == 3 && cpu->sr == 0xf894);
+    CHECK(cpu->index[0] == UINT32_C(0x12348100));
+    CHECK(cpu->bank[0][0] == UINT32_C(0x81002222));
+    machine->run.now = cpu->next;
+    gs_main_step(machine);
+    CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+    CHECK(cpu->pc == 0x4005 && cpu->next == 5 && cpu->sr == 0xf854);
+    CHECK(cpu->bank[0][1] == UINT32_C(0x56780000));
+}
+
+static void boot_arithmetic(gs_machine *machine)
+{
+    static const uint8_t program[] = {
+        0x13,                   /* ZCF */
+        0x13,                   /* ZCF with Z set */
+        0x93, 0x49,             /* MULS XBC,(XHL) */
+        0x9b, 2, 0x44,          /* MUL XIX,(XHL+2) */
+        0xec, 0xa1,             /* SUB XBC,XIX */
+        0xda, 0x58,             /* DIVS XWA,DE */
+        0xd9, 0x0b, 0xff, 0xff, /* DIVS XBC,-1 */
+        0xda, 0xe8, 4,          /* RLC DE,4 */
+        0xda, 0xf9,             /* RRC DE,A */
+        0x83, 0x79              /* RRC (XHL) */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram, program, sizeof(program));
+    gs_bus_write(machine, 0x4100, 0xfe);
+    gs_bus_write(machine, 0x4101, 0xff);
+    gs_bus_write(machine, 0x4102, 2);
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sr = 0xf813;
+    cpu->bank[0][1] = UINT32_C(0xaabbfffd);
+    cpu->bank[0][2] = UINT32_C(0x56780003);
+    cpu->bank[0][3] = 0x4100;
+    cpu->index[0] = 0xfffe;
+    static const unsigned ticks[] = {2, 4, 18, 35, 37, 63, 89, 93, 97, 103};
+    for (unsigned i = 0; i < sizeof(ticks) / sizeof(ticks[0]); ++i) {
+        machine->run.now = cpu->next;
+        gs_main_step(machine);
+        CHECK(machine->run.fault.cpu == GS_CPU_NONE && cpu->next == ticks[i]);
+        switch (i) {
+        case 0:
+            CHECK(cpu->sr == 0xf811);
+            cpu->sr = 0xf853;
+            break;
+        case 1: CHECK(cpu->sr == 0xf850); break;
+        case 2: CHECK(cpu->bank[0][1] == 6 && cpu->sr == 0xf850); break;
+        case 3: CHECK(cpu->index[0] == 0x1fffc && cpu->sr == 0xf850); break;
+        case 4:
+            CHECK(cpu->bank[0][1] == UINT32_C(0xfffe000a) && cpu->sr == 0xf883);
+            cpu->bank[0][0] = UINT32_C(0xfffffff6); /* -10 */
+            cpu->bank[0][1] = UINT32_C(0x80000000);
+            break;
+        case 5: CHECK(cpu->bank[0][0] == UINT32_C(0xfffffffd) && cpu->sr == 0xf883); break;
+        case 6:
+            CHECK(cpu->bank[0][1] == 0 && cpu->sr == 0xf887);
+            cpu->bank[0][0] = 4;
+            cpu->bank[0][2] = UINT32_C(0x56789001);
+            gs_bus_write(machine, 0x4100, 1);
+            break;
+        case 7: CHECK(cpu->bank[0][2] == UINT32_C(0x56780019) && cpu->sr == 0xf801); break;
+        case 8: CHECK(cpu->bank[0][2] == UINT32_C(0x56789001) && cpu->sr == 0xf881); break;
+        case 9: CHECK(gs_bus_read(machine, 0x4100) == 0x80 && cpu->sr == 0xf881); break;
+        }
+    }
+}
+
+static void gameplay_arithmetic(gs_machine *machine)
+{
+    static const uint8_t program[] = {
+        0xc9, 0x0b, 0x03,               /* DIVS WA,3 */
+        0xd9, 0x52,                     /* DIV XDE,BC */
+        0xe7, 0x38, 0x03, 8, 0, 2, 0,   /* LD XDE3,$20008 */
+        0xe7, 0x3c, 0x9a,               /* LD XHL3,XDE */
+        0xe7, 0x38, 0xf2,               /* CP XDE,XDE3 */
+        0xc9, 0x09, 0xfe,               /* MULS WA,-2 */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram, program, sizeof(program));
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sr = 0xf815;
+    cpu->bank[0][0] = UINT32_C(0x5678ffe5); /* -27 in WA. */
+    cpu->bank[0][1] = 5;
+    cpu->bank[0][2] = 42;
+    gs_main_step(machine);
+    CHECK(cpu->next == 18 && cpu->bank[0][0] == UINT32_C(0x567800f7) && cpu->sr == 0xf811);
+    machine->run.now = cpu->next;
+    gs_main_step(machine);
+    CHECK(cpu->next == 41 && cpu->bank[0][2] == 0x20008 && cpu->bank[0][1] == 5);
+    machine->run.now = cpu->next;
+    gs_main_step(machine);
+    CHECK(cpu->next == 48 && cpu->bank[3][2] == 0x20008);
+    machine->run.now = cpu->next;
+    gs_main_step(machine);
+    CHECK(cpu->next == 51 && cpu->bank[3][3] == 0x20008);
+    machine->run.now = cpu->next;
+    gs_main_step(machine);
+    CHECK(cpu->next == 54 && cpu->sr == 0xf842 && machine->run.fault.cpu == GS_CPU_NONE);
+    machine->run.now = cpu->next;
+    gs_main_step(machine);
+    CHECK(cpu->next == 64 && cpu->bank[0][0] == UINT32_C(0x56780012));
+    CHECK(cpu->sr == 0xf842 && machine->run.fault.cpu == GS_CPU_NONE);
+}
+
+static void sound_indexed_operands(gs_machine *machine)
+{
+    static const uint8_t program[] = {
+        0xdd, 0xb6, 0xff, /* OR (IX-1) */
+        0xfd, 0xbe, 0x02, /* CP (IY+2) */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram + 0x3000, program, sizeof(program));
+    gs_bus_write(machine, 0xb9, 0x55);
+    gs_sound_cpu *cpu = &machine->run.sound;
+    cpu->ix = 0x0180;
+    cpu->iy = 0x01fe;
+    cpu->gpr[7] = 0x01;
+    gs_bus_write(machine, 0x717f, 0x28);
+    gs_bus_write(machine, 0x7200, 0x29);
+    gs_sound_step(machine);
+    CHECK(cpu->pc == 3 && cpu->next == 38 && cpu->gpr[7] == 0x29 && cpu->flags == 0x28);
+    machine->run.now = cpu->next;
+    gs_sound_step(machine);
+    CHECK(cpu->pc == 6 && cpu->next == 76 && cpu->gpr[7] == 0x29 && cpu->flags == 0x6a);
+    CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+}
+
+static void software_interrupt(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    uint8_t saved_vector[4];
+    static const uint8_t vector[] = {0x00, 0x42, 0x00, 0x00};
+    memcpy(saved_vector, machine->firmware + 0xff04, sizeof(saved_vector));
+    memcpy(machine->firmware + 0xff04, vector, sizeof(vector));
+    gs_bus_write(machine, 0x4000, 0xf9); /* SWI 1 */
+    gs_bus_write(machine, 0x4200, 0x07); /* RETI */
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sp = 0x7000;
+    cpu->sr = 0xc341;
+    gs_main_step(machine);
+    CHECK(machine->run.fault.cpu == GS_CPU_NONE);
+    CHECK(cpu->pc == 0x4200 && cpu->sp == 0x6ffa && cpu->next == 19);
+    CHECK(cpu->sr == 0xc341 && gs_bus_read(machine, 0x6ffa) == 0x41);
+    CHECK(gs_bus_read(machine, 0x6ffb) == 0xc3 && gs_bus_read(machine, 0x6ffc) == 1);
+    machine->run.now = cpu->next;
+    cpu->sr = 0x8000;
+    gs_main_step(machine);
+    CHECK(cpu->pc == 0x4001 && cpu->sp == 0x7000 && cpu->sr == 0xc341 && cpu->next == 31);
+    memcpy(machine->firmware + 0xff04, saved_vector, sizeof(saved_vector));
+}
+
 static void block_cpu(gs_machine *machine)
 {
     static const uint8_t program[] = {
@@ -321,7 +752,18 @@ int main(int argc, char **argv)
     CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
     CHECK(frame.ticks == 102485);
     startup_cpu(machine);
+    decimal_adjust(machine);
+    byte_set_condition(machine);
+    word_register_and(machine);
+    boot_arithmetic(machine);
+    software_interrupt(machine);
+    gameplay_arithmetic(machine);
+    sound_indexed_operands(machine);
     block_cpu(machine);
+    color_compatibility_palette(machine);
+    power_and_battery(machine);
+    sound_load_word(machine);
+    main_timers(machine);
     sound_timer(machine);
     sound_nmi(machine);
     free(cart);

@@ -27,7 +27,7 @@ typedef struct {
 
 typedef struct {
     uint16_t pc, sp, ix, iy;
-    uint8_t gpr[8], flags, a_alt, flags_alt, interrupt_mode;
+    uint8_t gpr[8], gpr_alt[6], flags, a_alt, flags_alt, interrupt_mode;
     bool enabled, halted, nmi, irq, iff1, iff2, ei_delay;
     uint64_t next;
 } gs_sound_cpu;
@@ -42,9 +42,9 @@ typedef struct {
 } gs_trace;
 
 struct gs_machine {
-    uint8_t cart[GS_CART_BYTES];
+    uint8_t cart[GS_CART_8MBIT_BYTES];
     uint8_t firmware[GS_FIRMWARE_BYTES];
-    bool loaded;
+    size_t cart_bytes;
     bool flash_changed;
     unsigned flash_state;
     struct {
@@ -58,15 +58,18 @@ struct gs_machine {
         gs_guest_fault fault;
         uint64_t now;
         uint32_t buttons;
+        uint64_t adc_ready;
+        uint16_t adc_result[4];
         uint16_t timer_prescale;
-        uint8_t timer3_count;
+        uint8_t timer01_count[2], timer3_count;
         bool timer3_output;
-        bool irq_pending, sound_irq_pending;
+        bool irq_pending, sound_irq_pending, power_nmi_pending;
     } run;
 };
 
-uint8_t gs_bus_read(const gs_machine *machine, uint32_t address);
+uint8_t gs_bus_read(gs_machine *machine, uint32_t address);
 void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value);
+uint8_t gs_flash_read(const gs_machine *machine, size_t offset);
 void gs_flash_write(gs_machine *machine, size_t offset, uint8_t value);
 void gs_main_step(gs_machine *machine);
 void gs_sound_step(gs_machine *machine);

@@ -6,6 +6,7 @@
 typedef struct {
     char *directory;
     char *path;
+    size_t bytes;
     uint8_t content[32];
 } gs_save;
 

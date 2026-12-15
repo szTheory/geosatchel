@@ -47,15 +47,17 @@ static bool frontend(unsigned command, void *data)
     }
     if (command == RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS) {
         const struct retro_input_descriptor *input = data;
-        unsigned descriptors = 0;
+        unsigned descriptors = 0, described = 0;
         while (input->description) {
             CHECK(input->port == 0 && input->device == RETRO_DEVICE_JOYPAD);
-            CHECK(input->index == 0);
+            CHECK(input->index == 0 && input->id < 16);
+            CHECK(!(described & (1u << input->id)));
+            described |= 1u << input->id;
             ++descriptors;
             ++input;
-            CHECK(descriptors <= 7);
+            CHECK(descriptors <= 8);
         }
-        CHECK(descriptors == 7);
+        CHECK(descriptors == 8 && (described & (1u << RETRO_DEVICE_ID_JOYPAD_START)));
         return true;
     }
     return false;

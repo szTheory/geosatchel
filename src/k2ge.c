@@ -15,7 +15,16 @@ static unsigned tile_pixel(const uint8_t *vram, unsigned attribute, unsigned x, 
     return (row >> (14 - x * 2)) & 3;
 }
 
-static void plane(const uint8_t *vram, unsigned *colors, unsigned layer, unsigned line)
+static unsigned compatibility_color(const uint8_t *vram, unsigned group,
+                                    unsigned attribute, unsigned pixel)
+{
+    /* Each layer has two four-entry lookup tables and two eight-color palettes. */
+    unsigned table = group * 8 + ((attribute & 0x2000) ? 4u : 0u);
+    return 0xc0 + 2 * table + (vram[0x100 + table + pixel] & 7u);
+}
+
+static void plane(const uint8_t *vram, unsigned *colors, unsigned layer, unsigned line,
+                  bool compatibility)
 {
     unsigned y = (vram[0x33 + layer * 2] + line) & 255;
     unsigned map = 0x1000 + 0x800 * layer + 64 * (y / 8);
@@ -24,11 +33,13 @@ static void plane(const uint8_t *vram, unsigned *colors, unsigned layer, unsigne
         unsigned attribute = word(vram, map + 2 * (sx / 8));
         unsigned pixel = tile_pixel(vram, attribute, sx & 7, y & 7);
         if (pixel)
-            colors[x] = 0x40 + 0x40 * layer + ((attribute >> 9) & 15) * 4 + pixel;
+            colors[x] = compatibility ? compatibility_color(vram, layer + 1, attribute, pixel) :
+                        0x40 + 0x40 * layer + ((attribute >> 9) & 15) * 4 + pixel;
     }
 }
 
-static void sprites(const uint8_t *vram, unsigned *colors, unsigned priority, unsigned line)
+static void sprites(const uint8_t *vram, unsigned *colors, unsigned priority, unsigned line,
+                    bool compatibility)
 {
     uint8_t x = 0, y = 0;
     unsigned coordinates[64];
@@ -49,7 +60,8 @@ static void sprites(const uint8_t *vram, unsigned *colors, unsigned priority, un
             unsigned sx = (coordinates[i] + dx) & 255;
             unsigned pixel = tile_pixel(vram, attribute, dx, dy);
             if (sx < GS_WIDTH && pixel)
-                colors[sx] = (vram[0xc00 + i] & 15u) * 4 + pixel;
+                colors[sx] = compatibility ? compatibility_color(vram, 0, attribute, pixel) :
+                             (vram[0xc00 + i] & 15u) * 4 + pixel;
         }
     }
 }
@@ -64,11 +76,12 @@ void gs_draw_line(gs_machine *machine, unsigned line)
     for (unsigned x = 0; x < GS_WIDTH; ++x)
         colors[x] = background;
     unsigned front = (vram[0x30] & 0x80) ? 1u : 0u;
-    sprites(vram, colors, 1, line);
-    plane(vram, colors, front ^ 1u, line);
-    sprites(vram, colors, 2, line);
-    plane(vram, colors, front, line);
-    sprites(vram, colors, 3, line);
+    bool compatibility = (vram[0x7e2] & 0x80) != 0;
+    sprites(vram, colors, 1, line, compatibility);
+    plane(vram, colors, front ^ 1u, line, compatibility);
+    sprites(vram, colors, 2, line, compatibility);
+    plane(vram, colors, front, line, compatibility);
+    sprites(vram, colors, 3, line, compatibility);
 
     uint8_t *rgb = machine->run.pixels + 3 * line * GS_WIDTH;
     for (unsigned x = 0; x < GS_WIDTH; ++x) {

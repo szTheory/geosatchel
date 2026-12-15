@@ -24,11 +24,11 @@ void gs_destroy(gs_machine *machine)
     free(machine);
 }
 
-static gs_status load(gs_machine *machine, const uint8_t *firmware, const uint8_t *cart)
+static gs_status load(gs_machine *machine, const uint8_t *firmware, const uint8_t *cart, size_t bytes)
 {
     memcpy(machine->firmware, firmware, GS_FIRMWARE_BYTES);
-    memcpy(machine->cart, cart, GS_CART_BYTES);
-    machine->loaded = true;
+    memcpy(machine->cart, cart, bytes);
+    machine->cart_bytes = bytes;
     machine->flash_changed = false;
     return gs_reset(machine);
 }
@@ -49,7 +49,7 @@ gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes
         return GS_UNSUPPORTED_GEOMETRY;
     if (bytes < GS_CART_BYTES)
         return GS_TRUNCATED_CART;
-    return load(machine, diagnostic_firmware, image);
+    return load(machine, diagnostic_firmware, image, bytes);
 }
 
 gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmware_bytes,
@@ -68,25 +68,25 @@ gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmwa
         return GS_MALFORMED_FIRMWARE;
     if (cart_bytes < GS_CART_BYTES)
         return GS_TRUNCATED_CART;
-    if (cart_bytes != GS_CART_BYTES)
+    if (cart_bytes != GS_CART_BYTES && cart_bytes != GS_CART_8MBIT_BYTES)
         return GS_UNSUPPORTED_GEOMETRY;
 
     uint32_t entry = image[0x1c] | (uint32_t)image[0x1d] << 8 |
                      (uint32_t)image[0x1e] << 16 | (uint32_t)image[0x1f] << 24;
-    if (entry < CART_BASE + 0x40 || entry >= CART_BASE + GS_CART_BYTES)
+    if (entry < CART_BASE + 0x40 || entry >= CART_BASE + cart_bytes)
         return GS_MALFORMED_CART;
     if (image[0x23] == 0)
         return GS_WRONG_PROFILE;
     if (image[0x23] != 0x10)
         return GS_MALFORMED_CART;
-    return load(machine, rom, image);
+    return load(machine, rom, image, cart_bytes);
 }
 
 gs_status gs_reset(gs_machine *machine)
 {
     if (!machine)
         return GS_INVALID_ARGUMENT;
-    if (!machine->loaded)
+    if (!machine->cart_bytes)
         return GS_NO_CART;
     memset(&machine->run, 0, sizeof(machine->run));
     machine->flash_state = 0;
@@ -103,19 +103,30 @@ gs_status gs_reset(gs_machine *machine)
     return GS_OK;
 }
 
-uint8_t gs_bus_read(const gs_machine *machine, uint32_t address)
+uint8_t gs_bus_read(gs_machine *machine, uint32_t address)
 {
     address &= 0xffffff;
     if (address == 0xb0)
-        return (uint8_t)machine->run.buttons;
+        return (uint8_t)(machine->run.buttons & (GS_POWER - 1));
+    if (address == 0xb1)
+        return (uint8_t)(2u | ((machine->run.buttons & GS_POWER) != 0));
+    if (address >= 0x60 && address < 0x68) {
+        machine->run.io[0x6d] &= (uint8_t)~0x80; /* Clear end of conversion. */
+        unsigned value = machine->run.adc_result[(address - 0x60) / 2];
+        if (address & 1u) {
+            machine->run.io[0x70] &= (uint8_t)~0x80; /* Acknowledge INTAD. */
+            return (uint8_t)(value >> 2);
+        }
+        return (uint8_t)((value << 6) | 0x3f);
+    }
     if (address < sizeof(machine->run.io))
         return machine->run.io[address];
     if (address >= 0x4000 && address < 0x8000)
         return machine->run.ram[address - 0x4000];
     if (address >= 0x8000 && address < 0xc000)
         return machine->run.video[address - 0x8000];
-    if (address >= CART_BASE && address < CART_BASE + GS_CART_BYTES)
-        return machine->cart[address - CART_BASE];
+    if (address >= CART_BASE && address - CART_BASE < machine->cart_bytes)
+        return gs_flash_read(machine, address - CART_BASE);
     if (address >= FIRMWARE_BASE)
         return machine->firmware[address - FIRMWARE_BASE];
     return 0xff;
@@ -128,12 +139,28 @@ static void timer3_output(gs_machine *machine, bool level)
     machine->run.timer3_output = level;
 }
 
-static void step_timer3(gs_machine *machine)
+static void step_timers(gs_machine *machine)
 {
     uint8_t run = machine->run.io[0x20];
     if (!(run & 0x80))
         return;
     ++machine->run.timer_prescale;
+    unsigned timer01_mode = machine->run.io[0x24];
+    if ((run & 3u) && !(timer01_mode & 0xc0)) {
+        static const unsigned divisor[2][4] = {{0, 128, 512, 2048}, {0, 128, 2048, 32768}};
+        bool previous_match = false;
+        for (unsigned timer = 0; timer < 2; ++timer) {
+            unsigned clock = divisor[timer][(timer01_mode >> (2 * timer)) & 3u];
+            bool edge = clock ? !(machine->run.timer_prescale & (clock - 1)) : previous_match;
+            previous_match = (run & (1u << timer)) && edge &&
+                ++machine->run.timer01_count[timer] == machine->run.io[0x22 + timer];
+            if (previous_match) {
+                machine->run.timer01_count[timer] = 0;
+                machine->run.io[0x73] |= (uint8_t)(0x08u << (4 * timer));
+            }
+        }
+    }
+
     unsigned mode = machine->run.io[0x28];
     unsigned clock = (mode >> 2) & 3u;
     if (!(run & 8u) || (mode & 0xc0) || !clock)
@@ -148,12 +175,38 @@ static void step_timer3(gs_machine *machine)
     }
 }
 
+static void step_adc(gs_machine *machine)
+{
+    if (!machine->run.adc_ready || machine->run.now < machine->run.adc_ready)
+        return;
+
+    uint8_t mode = machine->run.io[0x6d];
+    unsigned last = mode & 3u;
+    unsigned first = mode & 0x10 ? 0 : last;
+    for (unsigned channel = first; channel <= last; ++channel)
+        machine->run.adc_result[channel] = channel == 0 ? 0x3ff : 0;
+    machine->run.io[0x70] |= 0x80;
+    if (mode & 0x20) {
+        machine->run.io[0x6d] = mode | 0x80;
+        machine->run.adc_ready = machine->run.now + (mode & 8u ? 320u : 160u);
+    } else {
+        machine->run.io[0x6d] = (uint8_t)((mode & ~0x40u) | 0x80u);
+        machine->run.adc_ready = 0;
+    }
+}
+
 void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
 {
     address &= 0xffffff;
+    if (address >= 0x60 && address < 0x68)
+        return;
     if (address < sizeof(machine->run.io)) {
         switch (address) {
         case 0x20:
+            if (!(value & 1))
+                machine->run.timer01_count[0] = 0;
+            if (!(value & 2))
+                machine->run.timer01_count[1] = 0;
             if (!(value & 8))
                 machine->run.timer3_count = 0;
             break;
@@ -163,6 +216,19 @@ void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
             case 1: timer3_output(machine, true); break;
             case 2: timer3_output(machine, false); break;
             }
+            break;
+        case 0x6d:
+            value = (uint8_t)((machine->run.io[0x6d] & 0xc0) | (value & 0x3f));
+            if (value & 4u) {
+                value = (uint8_t)((value & ~4u) | 0x40u);
+                machine->run.adc_ready = machine->run.now + (value & 8u ? 320u : 160u);
+            }
+            break;
+        case 0x70:
+            value &= machine->run.io[0x70] | 0x7f; /* Pending ADC cannot be set by software. */
+            break;
+        case 0x73:
+            value &= machine->run.io[0x73] | 0x77; /* Zero acknowledges a pending timer IRQ. */
             break;
         case 0xb9:
             if (value == 0x55) {
@@ -184,10 +250,15 @@ void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
     } else if (address >= 0x4000 && address < 0x8000) {
         machine->run.ram[address - 0x4000] = value;
     } else if (address >= 0x8000 && address < 0xc000) {
+        if (address == 0x87e2) {
+            if (machine->run.video[0x7f0] != 0xaa)
+                return;
+            value &= 0x80;
+        }
         if (address >= 0x8200 && address < 0x8400 && (address & 1))
             value &= 0x0f;
         machine->run.video[address - 0x8000] = value;
-    } else if (address >= CART_BASE && address < CART_BASE + GS_CART_BYTES) {
+    } else if (address >= CART_BASE && address - CART_BASE < machine->cart_bytes) {
         gs_flash_write(machine, address - CART_BASE, value);
     }
 }
@@ -209,7 +280,7 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
     if (!machine || !frame || (buttons & ~(uint32_t)GS_BUTTONS))
         return GS_INVALID_ARGUMENT;
     *frame = (gs_frame){0};
-    if (!machine->loaded)
+    if (!machine->cart_bytes)
         return GS_NO_CART;
     frame->ticks = machine->run.now;
     if (machine->run.fault.cpu != GS_CPU_NONE ||
@@ -217,6 +288,10 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
         return GS_GUEST_FAULT;
 
     size_t samples = 0;
+    /* The gated power switch asserts NMI on release. */
+    if ((machine->run.buttons & GS_POWER) && !(buttons & GS_POWER) &&
+        (machine->run.io[0xb3] & 4u))
+        machine->run.power_nmi_pending = true;
     machine->run.buttons = buttons;
     machine->run.video[0x10] &= (uint8_t)~0x40;
     for (unsigned tick = 0; tick < GS_FRAME_TICKS; ++tick) {
@@ -228,9 +303,10 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
             machine->run.video[0x10] |= 0x40;
             machine->run.irq_pending = (machine->run.video[0] & 0x80) != 0;
         }
+        step_adc(machine);
         gs_main_step(machine);
         if (machine->run.fault.cpu == GS_CPU_NONE) {
-            step_timer3(machine);
+            step_timers(machine);
             gs_sound_step(machine);
         }
         if (machine->run.fault.cpu != GS_CPU_NONE) {

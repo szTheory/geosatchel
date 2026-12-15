@@ -47,6 +47,19 @@ static void write_sound(gs_machine *machine, uint16_t address, uint8_t value)
         machine->run.sound_irq_pending = true;
 }
 
+static uint16_t read_sound_word(gs_machine *machine, uint16_t address)
+{
+    unsigned low = read_sound(machine, address);
+    unsigned high = read_sound(machine, (uint16_t)(address + 1));
+    return (uint16_t)(low | (high << 8));
+}
+
+static void write_sound_word(gs_machine *machine, uint16_t address, uint16_t value)
+{
+    write_sound(machine, address, (uint8_t)value);
+    write_sound(machine, (uint16_t)(address + 1), (uint8_t)(value >> 8));
+}
+
 void gs_tone_sample(const gs_machine *machine, int16_t *stereo)
 {
     const gs_tone *tone = &machine->run.tone;
@@ -125,14 +138,49 @@ static bool condition(const gs_sound_cpu *cpu, unsigned code)
     return ((cpu->flags & flags[code >> 1]) != 0) == ((code & 1) != 0);
 }
 
-static uint8_t subtract(gs_sound_cpu *cpu, unsigned lhs, unsigned rhs, bool compare)
+static void test_bit(gs_sound_cpu *cpu, uint8_t value, unsigned bit, unsigned xy)
 {
-    uint8_t value = (uint8_t)(lhs - rhs);
+    bool set = (value & (1u << bit)) != 0;
+    cpu->flags = (uint8_t)((cpu->flags & Z80_C) | Z80_H | (xy & 0x28) |
+        (!set ? Z80_Z | Z80_PV : bit == 7 ? Z80_S : 0));
+}
+
+static uint8_t subtract(gs_sound_cpu *cpu, unsigned lhs, unsigned rhs, unsigned borrow, bool compare)
+{
+    uint8_t value = (uint8_t)(lhs - rhs - borrow);
     unsigned xy = compare ? rhs : value;
     cpu->flags = (uint8_t)((value & Z80_S) | (xy & 0x28) | (!value ? Z80_Z : 0) |
         ((lhs ^ rhs ^ value) & Z80_H) | (((lhs ^ rhs) & (lhs ^ value) & 0x80) ? Z80_PV : 0) |
-        (lhs < rhs ? Z80_C : 0) | 0x02);
+        (lhs < rhs + borrow ? Z80_C : 0) | 0x02);
     return value;
+}
+
+static uint16_t add_word(gs_sound_cpu *cpu, uint16_t lhs, uint16_t rhs)
+{
+    uint32_t sum = (uint32_t)lhs + rhs;
+    cpu->flags = (uint8_t)((cpu->flags & (Z80_S | Z80_Z | Z80_PV)) |
+        ((sum >> 8) & 0x28) | (((lhs ^ rhs ^ sum) >> 8) & Z80_H) |
+        (sum >> 16));
+    return (uint16_t)sum;
+}
+
+static uint8_t add_byte(gs_sound_cpu *cpu, unsigned lhs, unsigned rhs)
+{
+    unsigned sum = lhs + rhs;
+    uint8_t value = (uint8_t)sum;
+    cpu->flags = (uint8_t)((value & 0xa8) | (!value ? Z80_Z : 0) |
+        ((lhs ^ rhs ^ value) & Z80_H) |
+        ((~(lhs ^ rhs) & (lhs ^ value) & 0x80) ? Z80_PV : 0) | (sum >> 8));
+    return value;
+}
+
+static void logic_byte(gs_sound_cpu *cpu, unsigned opcode, unsigned rhs)
+{
+    uint8_t *a = &cpu->gpr[7];
+    unsigned operation = opcode & 0x18;
+    *a = (uint8_t)(operation == 0 ? *a & rhs : operation == 8 ? *a ^ rhs : *a | rhs);
+    cpu->flags = (uint8_t)((*a & 0xa8) | (!*a ? Z80_Z : 0) | parity(*a) |
+                           (operation == 0 ? Z80_H : 0));
 }
 
 static unsigned indexed(gs_machine *machine, uint16_t *index)
@@ -145,11 +193,8 @@ static unsigned indexed(gs_machine *machine, uint16_t *index)
     }
     if ((opcode & 0xcf) == 0x09) { /* ADD IX/IY,rr */
         unsigned code = (opcode >> 3) & 6;
-        unsigned rhs = code == 4 ? *index : pair(cpu, code);
-        unsigned sum = *index + rhs;
-        cpu->flags = (uint8_t)((cpu->flags & 0xc4) | ((sum >> 8) & 0x28) |
-                              (((*index ^ rhs ^ sum) >> 8) & Z80_H) | (sum >> 16));
-        *index = (uint16_t)sum;
+        uint16_t rhs = code == 4 ? *index : pair(cpu, code);
+        *index = add_word(cpu, *index, rhs);
         return 15;
     }
     if (opcode == 0xe5) {
@@ -160,13 +205,41 @@ static unsigned indexed(gs_machine *machine, uint16_t *index)
         *index = pop(machine);
         return 14;
     }
-    if ((opcode >= 0x70 && opcode <= 0x77 && opcode != 0x76) ||
-        (opcode & 0xc7) == 0x46 || opcode == 0x36) { /* LD via (IX/IY+d) */
+    if (opcode == 0xcb) {
         unsigned displacement = fetch(machine);
         if (displacement >= 0x80)
             displacement -= 0x100;
         uint16_t address = (uint16_t)(*index + displacement);
-        if (opcode == 0x36)
+        unsigned sub = fetch(machine);
+        if (sub < 0x40)
+            return 0;
+        unsigned bit = (sub >> 3) & 7u;
+        uint8_t old = read_sound(machine, address);
+        if (sub < 0x80) {
+            test_bit(cpu, old, bit, address >> 8);
+            return 20;
+        }
+        unsigned mask = 1u << bit;
+        uint8_t value = (uint8_t)((sub & 0x40) ? old | mask : old & ~mask);
+        write_sound(machine, address, value);
+        if ((sub & 7u) != 6)
+            cpu->gpr[sub & 7u] = value;
+        return 23;
+    }
+    bool logic = opcode == 0xa6 || opcode == 0xae || opcode == 0xb6;
+    if ((opcode >= 0x70 && opcode <= 0x77 && opcode != 0x76) ||
+        (opcode & 0xc7) == 0x46 || opcode == 0x36 || opcode == 0x86 || opcode == 0xbe || logic) {
+        unsigned displacement = fetch(machine);
+        if (displacement >= 0x80)
+            displacement -= 0x100;
+        uint16_t address = (uint16_t)(*index + displacement);
+        if (opcode == 0x86)
+            cpu->gpr[7] = add_byte(cpu, cpu->gpr[7], read_sound(machine, address));
+        else if (opcode == 0xbe)
+            (void)subtract(cpu, cpu->gpr[7], read_sound(machine, address), 0, true);
+        else if (logic)
+            logic_byte(cpu, opcode, read_sound(machine, address));
+        else if (opcode == 0x36)
             write_sound(machine, address, fetch(machine));
         else if (opcode >= 0x70 && opcode <= 0x77)
             write_sound(machine, address, cpu->gpr[opcode & 7]);
@@ -232,6 +305,14 @@ void gs_sound_step(gs_machine *machine)
             cpu->flags |= *a & 0x28;
             cost = 4;
             break;
+        case 0x1f: { /* RRA */
+            unsigned carry = *a & 1u;
+            *a = (uint8_t)((*a >> 1) | ((cpu->flags & Z80_C) << 7));
+            cpu->flags = (uint8_t)((cpu->flags & (Z80_S | Z80_Z | Z80_PV)) |
+                                   (*a & 0x28) | carry);
+            cost = 4;
+            break;
+        }
         case 0x08: { /* EX AF,AF' */
             uint8_t saved_a = *a;
             uint8_t saved_flags = cpu->flags;
@@ -243,6 +324,10 @@ void gs_sound_step(gs_machine *machine)
             break;
         }
         case 0x31: cpu->sp = fetch_word(machine); cost = 10; break;
+        case 0x09: case 0x19: case 0x29: case 0x39: /* ADD HL,dd */
+            set_pair(cpu, 4, add_word(cpu, hl(cpu), pair(cpu, (opcode >> 3) & 6)));
+            cost = 11;
+            break;
         case 0x36: write_sound(machine, hl(cpu), fetch(machine)); cost = 10; break;
         case 0x03: case 0x13: case 0x23: case 0x33: {
             unsigned code = opcode >> 3;
@@ -261,6 +346,17 @@ void gs_sound_step(gs_machine *machine)
             cpu->flags = (uint8_t)((cpu->flags & 0xc5) | (*a & 0x28) | 0x12);
             cost = 4;
             break;
+        case 0x10: { /* DJNZ d */
+            unsigned displacement = fetch(machine);
+            cost = 8;
+            if (--cpu->gpr[0]) {
+                if (displacement >= 0x80)
+                    displacement -= 0x100;
+                cpu->pc = (uint16_t)(cpu->pc + displacement);
+                cost = 13;
+            }
+            break;
+        }
         case 0x18: case 0x20: case 0x28: case 0x30: case 0x38: {
             unsigned displacement = fetch(machine);
             unsigned flag = (opcode & 0x10) ? Z80_C : Z80_Z;
@@ -274,6 +370,14 @@ void gs_sound_step(gs_machine *machine)
             break;
         }
         case 0x3a: *a = read_sound(machine, fetch_word(machine)); cost = 13; break;
+        case 0x2a: /* LD HL,(nn) */
+            set_pair(cpu, 4, read_sound_word(machine, fetch_word(machine)));
+            cost = 16;
+            break;
+        case 0x22: /* LD (nn),HL */
+            write_sound_word(machine, fetch_word(machine), hl(cpu));
+            cost = 16;
+            break;
         case 0x0a: case 0x1a:
             *a = read_sound(machine, pair(cpu, opcode >> 3 & 2u));
             cost = 7;
@@ -290,6 +394,13 @@ void gs_sound_step(gs_machine *machine)
         case 0x76: cpu->halted = true; cost = 4; break;
         case 0xc3: cpu->pc = fetch_word(machine); cost = 10; break;
         case 0xe9: cpu->pc = hl(cpu); cost = 4; break;
+        case 0xeb: { /* EX DE,HL */
+            uint16_t de = pair(cpu, 2);
+            set_pair(cpu, 2, hl(cpu));
+            set_pair(cpu, 4, de);
+            cost = 4;
+            break;
+        }
         case 0xc0: case 0xc8: case 0xd0: case 0xd8: /* RET cc */
         case 0xe0: case 0xe8: case 0xf0: case 0xf8:
             cost = 5;
@@ -308,15 +419,10 @@ void gs_sound_step(gs_machine *machine)
         case 0x80: case 0x81: case 0x82: case 0x83:
         case 0x84: case 0x85: case 0x86: case 0x87:
         case 0xc6: { /* ADD A,r/(HL)/n */
-            unsigned lhs = *a;
             unsigned code = opcode & 7;
             unsigned rhs = opcode == 0xc6 ? fetch(machine) :
                            code == 6 ? read_sound(machine, hl(cpu)) : cpu->gpr[code];
-            unsigned sum = lhs + rhs;
-            *a = (uint8_t)sum;
-            cpu->flags = (uint8_t)((*a & 0xa8) | (!*a ? Z80_Z : 0) |
-                ((lhs ^ rhs ^ *a) & Z80_H) | ((~(lhs ^ rhs) & (lhs ^ *a) & 0x80) ? Z80_PV : 0) |
-                (sum >> 8));
+            *a = add_byte(cpu, *a, rhs);
             cost = code == 6 ? 7 : 4;
             break;
         }
@@ -327,8 +433,18 @@ void gs_sound_step(gs_machine *machine)
             cost = 11;
             break;
         case 0xc9: cpu->pc = pop(machine); cost = 10; break;
+        case 0xd9: /* EXX */
+            for (unsigned i = 0; i < sizeof(cpu->gpr_alt); ++i) {
+                uint8_t saved = cpu->gpr[i];
+                cpu->gpr[i] = cpu->gpr_alt[i];
+                cpu->gpr_alt[i] = saved;
+            }
+            cost = 4;
+            break;
         case 0x90: case 0x91: case 0x92: case 0x93:
         case 0x94: case 0x95: case 0x96: case 0x97:
+        case 0x98: case 0x99: case 0x9a: case 0x9b:
+        case 0x9c: case 0x9d: case 0x9e: case 0x9f:
         case 0xb8: case 0xb9: case 0xba: case 0xbb:
         case 0xbc: case 0xbd: case 0xbe: case 0xbf:
         case 0xd6: case 0xfe: { /* SUB / CP r/(HL)/n */
@@ -336,7 +452,8 @@ void gs_sound_step(gs_machine *machine)
             unsigned rhs = opcode >= 0xd0 ? fetch(machine) :
                            code == 6 ? read_sound(machine, hl(cpu)) : cpu->gpr[code];
             bool compare = (opcode & 0x28) == 0x28;
-            uint8_t value = subtract(cpu, *a, rhs, compare);
+            unsigned borrow = (opcode & 0xf8) == 0x98 ? cpu->flags & Z80_C : 0;
+            uint8_t value = subtract(cpu, *a, rhs, borrow, compare);
             if (!compare)
                 *a = value;
             cost = code == 6 ? 7 : 4;
@@ -352,10 +469,7 @@ void gs_sound_step(gs_machine *machine)
             unsigned code = opcode & 7;
             unsigned rhs = opcode >= 0xe0 ? fetch(machine) :
                            code == 6 ? read_sound(machine, hl(cpu)) : cpu->gpr[code];
-            unsigned operation = opcode & 0x18;
-            *a = (uint8_t)(operation == 0 ? *a & rhs : operation == 8 ? *a ^ rhs : *a | rhs);
-            cpu->flags = (uint8_t)((*a & 0xa8) | (!*a ? Z80_Z : 0) | parity(*a) |
-                                   (operation == 0 ? Z80_H : 0));
+            logic_byte(cpu, opcode, rhs);
             cost = code == 6 ? 7 : 4;
             break;
         }
@@ -406,6 +520,38 @@ void gs_sound_step(gs_machine *machine)
             cpu->irq = false;
             cost = 11;
             break;
+        case 0xcb: {
+            unsigned sub = fetch(machine);
+            unsigned code = sub & 7u;
+            unsigned operation = sub >> 3 & 7u;
+            if (code == 6 || (sub < 0x40 && operation == 6)) {
+                machine->run.fault = (gs_guest_fault){GS_CPU_Z80, pc, opcode};
+                return;
+            }
+            uint8_t value = cpu->gpr[code];
+            if (sub >= 0x80) { /* RES/SET n,r */
+                unsigned mask = 1u << operation;
+                cpu->gpr[code] = (uint8_t)((sub & 0x40) ? value | mask : value & ~mask);
+            } else if (sub >= 0x40) { /* BIT n,r */
+                test_bit(cpu, value, operation, value);
+            } else { /* Rotate or shift a register. */
+                bool left = operation == 0 || operation == 2 || operation == 4;
+                unsigned carry = left ? value >> 7 : value & 1u;
+                unsigned incoming = 0;
+                if (operation < 2)
+                    incoming = carry;
+                else if (operation < 4)
+                    incoming = cpu->flags & Z80_C;
+                else if (operation == 5)
+                    incoming = value >> 7;
+                value = (uint8_t)(left ? (value << 1) | incoming : (value >> 1) | (incoming << 7));
+                cpu->gpr[code] = value;
+                cpu->flags = (uint8_t)((value & 0xa8) | (!value ? Z80_Z : 0) |
+                                       parity(value) | carry);
+            }
+            cost = 8;
+            break;
+        }
         case 0xf3: cpu->iff1 = cpu->iff2 = false; cost = 4; break; /* DI */
         case 0xfb: /* EI accepts a pending IRQ after the following instruction. */
             cpu->iff1 = cpu->iff2 = true;
@@ -414,8 +560,34 @@ void gs_sound_step(gs_machine *machine)
             break;
         case 0xed: {
             unsigned sub = fetch(machine);
+            if ((sub & 0xc7) == 0x42) { /* ADC/SBC HL,dd */
+                uint32_t lhs = hl(cpu);
+                uint32_t rhs = pair(cpu, (sub >> 3) & 6);
+                unsigned carry = cpu->flags & Z80_C;
+                bool down = !(sub & 8);
+                uint32_t sum = down ? lhs - rhs - carry : lhs + rhs + carry;
+                uint16_t value = (uint16_t)sum;
+                uint32_t sign_relation = down ? lhs ^ rhs : ~(lhs ^ rhs);
+                cpu->flags = (uint8_t)(((value >> 8) & 0xa8) | (!value ? Z80_Z : 0) |
+                    (((lhs ^ rhs ^ value) >> 8) & Z80_H) |
+                    ((sign_relation & (lhs ^ value) & 0x8000) ? Z80_PV : 0) |
+                    (sum > 0xffff ? Z80_C : 0) | (down ? 0x02 : 0));
+                set_pair(cpu, 4, value);
+                cost = 15;
+                break;
+            }
+            if ((sub & 0xc7) == 0x43) { /* LD dd,(nn) / LD (nn),dd */
+                unsigned code = (sub >> 3) & 6;
+                address = fetch_word(machine);
+                if (sub & 8)
+                    set_pair(cpu, code, read_sound_word(machine, address));
+                else
+                    write_sound_word(machine, address, pair(cpu, code));
+                cost = 20;
+                break;
+            }
             if ((sub & 0xc7) == 0x44) { /* NEG */
-                *a = subtract(cpu, 0, *a, false);
+                *a = subtract(cpu, 0, *a, 0, false);
                 cost = 8;
                 break;
             }

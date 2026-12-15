@@ -1,14 +1,26 @@
 #include <libretro.h>
+#include "geosatchel.h"
 #include "read-cart.h"
 
 #include <errno.h>
 #include <stdarg.h>
 #include <string.h>
 
-enum { DEFAULT_CALLS = 180, MAX_CALLS = 3600, CART_LIMIT = 512 * 1024 };
+enum { DEFAULT_CALLS = 180, MAX_CALLS = 36000 };
+static const struct {
+    const char *name;
+    unsigned id;
+} buttons[] = {
+    {"a", RETRO_DEVICE_ID_JOYPAD_A}, {"b", RETRO_DEVICE_ID_JOYPAD_B},
+    {"up", RETRO_DEVICE_ID_JOYPAD_UP}, {"down", RETRO_DEVICE_ID_JOYPAD_DOWN},
+    {"left", RETRO_DEVICE_ID_JOYPAD_LEFT}, {"right", RETRO_DEVICE_ID_JOYPAD_RIGHT},
+    {"option", RETRO_DEVICE_ID_JOYPAD_SELECT}, {"power", RETRO_DEVICE_ID_JOYPAD_START}
+};
+static uint16_t input_frames[MAX_CALLS + 1];
 static const char *system_directory, *save_directory, *capture_directory;
 static unsigned null_video, nonblank_video, audio_callbacks, nonzero_audio;
 static unsigned case_number, frame_number, run_calls;
+static unsigned option_first, option_last, power_at;
 static bool captured;
 
 static void log_message(enum retro_log_level level, const char *format, ...)
@@ -99,6 +111,46 @@ static size_t audio(const int16_t *data, size_t frames)
     return frames;
 }
 
+static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id)
+{
+    if (port != 0 || device != RETRO_DEVICE_JOYPAD || index != 0)
+        return 0;
+    if (id == RETRO_DEVICE_ID_JOYPAD_START && frame_number == power_at)
+        return 1;
+    if (id == RETRO_DEVICE_ID_JOYPAD_SELECT &&
+        frame_number >= option_first && frame_number <= option_last)
+        return 1;
+    return id < 16 && (input_frames[frame_number] & (1u << id)) != 0;
+}
+
+static bool parse_input(const char *script)
+{
+    for (;;) {
+        char *separator, *end;
+        errno = 0;
+        unsigned long first = strtoul(script, &separator, 10);
+        if (errno || separator == script || *separator != ':' || !first || first > run_calls)
+            return false;
+        const char *last_arg = separator + 1;
+        unsigned long last = strtoul(last_arg, &end, 10);
+        if (errno || end == last_arg || *end != ':' || last < first || last > run_calls)
+            return false;
+        const char *name = end + 1;
+        size_t length = strcspn(name, ",");
+        unsigned i = 0;
+        while (i < sizeof(buttons) / sizeof(buttons[0]) &&
+               (strlen(buttons[i].name) != length || strncmp(name, buttons[i].name, length)))
+            ++i;
+        if (i == sizeof(buttons) / sizeof(buttons[0]))
+            return false;
+        for (unsigned long frame = first; frame <= last; ++frame)
+            input_frames[frame] |= (uint16_t)(1u << buttons[i].id);
+        if (!name[length])
+            return true;
+        script = name + length + 1;
+    }
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) {
@@ -119,11 +171,51 @@ int main(int argc, char **argv)
         errno = 0;
         unsigned long count = strtoul(calls, &end, 10);
         if (errno || end == calls || *end || !count || count > MAX_CALLS) {
-            fputs("GS_PROBE_CALLS must be between 1 and 3600.\n", stderr);
+            fprintf(stderr, "GS_PROBE_CALLS must be between 1 and %d.\n", MAX_CALLS);
             return 2;
         }
         run_calls = (unsigned)count;
     }
+    const char *option = getenv("GS_PROBE_OPTION_RANGE");
+    if (option) {
+        char *separator, *end;
+        errno = 0;
+        unsigned long first = strtoul(option, &separator, 10);
+        if (errno || separator == option || *separator != ':' || !first || first > run_calls) {
+            fputs("GS_PROBE_OPTION_RANGE must be FIRST:LAST within the run.\n", stderr);
+            return 2;
+        }
+        const char *last_arg = separator + 1;
+        unsigned long last = strtoul(last_arg, &end, 10);
+        if (errno || end == last_arg || *end || last < first || last > run_calls) {
+            fputs("GS_PROBE_OPTION_RANGE must be FIRST:LAST within the run.\n", stderr);
+            return 2;
+        }
+        option_first = (unsigned)first;
+        option_last = (unsigned)last;
+        printf("option_first=%u option_last=%u\n", option_first, option_last);
+    }
+    const char *power = getenv("GS_PROBE_POWER_AT");
+    if (power) {
+        char *end;
+        errno = 0;
+        unsigned long call = strtoul(power, &end, 10);
+        if (errno || end == power || *end || !call || call >= run_calls) {
+            fputs("GS_PROBE_POWER_AT needs a call followed by a release within the run.\n", stderr);
+            return 2;
+        }
+        power_at = (unsigned)call;
+        printf("power_press=%u power_release=%u\n", power_at, power_at + 1);
+    }
+    const char *script = getenv("GS_PROBE_INPUT");
+    if (script && !parse_input(script)) {
+        fputs("GS_PROBE_INPUT needs comma-separated FIRST:LAST:BUTTON ranges within the run.\n", stderr);
+        return 2;
+    }
+    if (script)
+        printf("input=%s\n", script);
+    if (option || power || script)
+        retro_set_input_state(input);
     retro_set_environment(environment);
     retro_set_video_refresh(video);
     retro_set_audio_sample_batch(audio);
@@ -131,7 +223,7 @@ int main(int argc, char **argv)
     int result = 0;
     for (int i = 2; i < argc; ++i) {
         size_t size = 0;
-        unsigned char *cart = read_cart(argv[i], CART_LIMIT + 1, &size);
+        unsigned char *cart = read_cart(argv[i], GS_CART_8MBIT_BYTES + 1, &size);
         case_number = (unsigned)(i - 1);
         printf("case=%u\n", case_number);
         if (!cart) {

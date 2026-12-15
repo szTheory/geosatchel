@@ -2,23 +2,25 @@
 
 #include <string.h>
 
-enum { READ, UNLOCK_1, UNLOCK_2, PROGRAM, ERASE_1, ERASE_2, ERASE_BLOCK };
+enum { READ, UNLOCK_1, UNLOCK_2, PROGRAM, ERASE_1, ERASE_2, ERASE_BLOCK, IDENTIFY };
 enum { UNLOCK_A = 0x5555, UNLOCK_B = 0x2aaa };
 
 const uint8_t *gs_flash_image(const gs_machine *machine, size_t *bytes)
 {
     if (!bytes)
         return NULL;
-    *bytes = machine && machine->loaded ? GS_CART_BYTES : 0;
+    *bytes = machine ? machine->cart_bytes : 0;
     return *bytes ? machine->cart : NULL;
 }
 
 gs_status gs_flash_restore(gs_machine *machine, const void *image, size_t bytes)
 {
-    if (!machine || !image || bytes != GS_CART_BYTES)
+    if (!machine || !image || (bytes != GS_CART_BYTES && bytes != GS_CART_8MBIT_BYTES))
         return GS_INVALID_ARGUMENT;
-    if (!machine->loaded)
+    if (!machine->cart_bytes)
         return GS_NO_CART;
+    if (bytes != machine->cart_bytes)
+        return GS_INVALID_ARGUMENT;
     memmove(machine->cart, image, bytes);
     machine->flash_state = READ;
     machine->flash_changed = false;
@@ -30,6 +32,20 @@ bool gs_flash_changed(const gs_machine *machine)
     return machine && machine->flash_changed;
 }
 
+uint8_t gs_flash_read(const gs_machine *machine, size_t offset)
+{
+    /* Toshiba top-boot flash. ID mode leaves the array intact. */
+    if (machine->flash_state == IDENTIFY) {
+        const uint8_t id[] = {0x98, machine->cart_bytes == GS_CART_BYTES ? 0xab : 0x2c, 0x02, 0x80};
+        if (offset < sizeof(id))
+            return id[offset];
+        size_t top = machine->cart_bytes - 0x4000;
+        if (offset >= top && offset - top < sizeof(id))
+            return id[offset - top];
+    }
+    return machine->cart[offset];
+}
+
 void gs_flash_mark_saved(gs_machine *machine)
 {
     if (machine)
@@ -38,14 +54,15 @@ void gs_flash_mark_saved(gs_machine *machine)
 
 static void erase(gs_machine *machine, size_t offset)
 {
-    static const size_t top_boundaries[] = {0x70000, 0x78000, 0x7a000, 0x7c000, 0x80000};
     size_t first = offset & ~(size_t)0xffff;
     size_t last = first + 0x10000;
-    if (offset >= top_boundaries[0]) {
+    const size_t top = machine->cart_bytes - 0x10000;
+    static const size_t top_boundaries[] = {0, 0x8000, 0xa000, 0xc000, 0x10000};
+    if (offset >= top) {
         for (unsigned i = 1; i < sizeof(top_boundaries) / sizeof(top_boundaries[0]); ++i) {
-            if (offset < top_boundaries[i]) {
-                first = top_boundaries[i - 1];
-                last = top_boundaries[i];
+            if (offset - top < top_boundaries[i]) {
+                first = top + top_boundaries[i - 1];
+                last = top + top_boundaries[i];
                 break;
             }
         }
@@ -81,6 +98,8 @@ void gs_flash_write(gs_machine *machine, size_t offset, uint8_t value)
             machine->flash_state = UNLOCK_2;
         break;
     case UNLOCK_2:
+        if (offset == UNLOCK_A && value == 0x90)
+            machine->flash_state = IDENTIFY;
         if (offset == UNLOCK_A && value == 0xa0)
             machine->flash_state = PROGRAM;
         if (offset == UNLOCK_A && value == 0x80)
@@ -97,6 +116,9 @@ void gs_flash_write(gs_machine *machine, size_t offset, uint8_t value)
     case ERASE_BLOCK:
         if (value == 0x30)
             erase(machine, offset);
+        break;
+    case IDENTIFY:
+        machine->flash_state = IDENTIFY;
         break;
     }
 }

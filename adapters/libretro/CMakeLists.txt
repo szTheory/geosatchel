@@ -31,7 +31,8 @@ endif()
 
 if(BUILD_TESTING)
     add_executable(gs-libretro-probe "${PROJECT_SOURCE_DIR}/tools/libretro-probe.c")
-    target_include_directories(gs-libretro-probe PRIVATE "${retro_include}" "${PROJECT_SOURCE_DIR}/sdk/consumer")
+    target_include_directories(gs-libretro-probe PRIVATE "${retro_include}"
+        "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
     target_link_libraries(gs-libretro-probe PRIVATE geosatchel-libretro)
     gs_c_target(gs-libretro-probe)
     add_executable(gs-libretro-test "${PROJECT_SOURCE_DIR}/tests/libretro.c")
@@ -44,11 +45,15 @@ endif()
 
 if(BUILD_TESTING AND UNIX)
     add_executable(gs-libretro-save-test "${PROJECT_SOURCE_DIR}/tests/libretro-save.c")
-    target_include_directories(gs-libretro-save-test PRIVATE "${retro_include}" "${PROJECT_SOURCE_DIR}/sdk/consumer")
+    target_include_directories(gs-libretro-save-test PRIVATE "${retro_include}"
+        "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
     target_link_libraries(gs-libretro-save-test PRIVATE geosatchel-libretro)
     gs_c_target(gs-libretro-save-test)
     add_dependencies(gs-libretro-save-test gs-fixtures)
     add_test(NAME save-restart COMMAND Python3::Interpreter
         "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
-        "${fixture_dir}" "${progress_cart}")
+        "${fixture_dir}" "${progress_cart}" 1 0x78100)
+    add_test(NAME save-restart-8mbit COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
+        "${fixture_dir}" "${progress_8mbit_cart}" 2 0xfa100)
 endif()
