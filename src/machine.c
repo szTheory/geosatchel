@@ -169,6 +169,62 @@ static void timer3_output(gs_machine *machine, bool level)
     machine->run.timer3_output = level;
 }
 
+static uint32_t dma_load(gs_machine *machine, uint32_t address, unsigned size)
+{
+    uint32_t value = 0;
+    for (unsigned i = 0; i < 1u << size; ++i)
+        value |= (uint32_t)gs_bus_read(machine, address + i) << (8 * i);
+    return value;
+}
+
+static void dma_store(gs_machine *machine, uint32_t address, unsigned size, uint32_t value)
+{
+    for (unsigned i = 0; i < 1u << size; ++i)
+        gs_bus_write(machine, address + i, (uint8_t)(value >> (8 * i)));
+}
+
+/* One micro-DMA transfer replaces the interrupt for a channel whose start
+   vector (7Ch-7Fh) names it. A channel with a zero count does nothing; the
+   last transfer clears its start vector. Transfers are free of CPU time. */
+bool gs_micro_dma(gs_machine *machine, unsigned vector)
+{
+    gs_main_cpu *cpu = &machine->run.main;
+    for (unsigned channel = 0; channel < 4; ++channel) {
+        if (machine->run.io[0x7c + channel] != vector)
+            continue;
+        uint32_t *source = &cpu->dma_source[channel], *dest = &cpu->dma_dest[channel];
+        uint32_t *count = &cpu->dma_count[channel];
+        unsigned mode = (cpu->dma_mode[channel] >> 2) & 7u, size = cpu->dma_mode[channel] & 3u;
+        int32_t step = size < 3 ? 1 << size : 0;
+        if (!(*count & 0xffffu))
+            return true;
+        switch (mode) {
+        case 0: case 1: /* I/O to memory, destination steps up or down */
+            if (size < 3)
+                dma_store(machine, *dest, size, dma_load(machine, *source, size));
+            *dest += mode ? -step : step;
+            break;
+        case 2: case 3: /* memory to I/O, source steps up or down */
+            if (size < 3)
+                dma_store(machine, *dest, size, dma_load(machine, *source, size));
+            *source += mode == 3 ? -step : step;
+            break;
+        case 4: /* fixed addresses */
+            if (size < 3)
+                dma_store(machine, *dest, size, dma_load(machine, *source, size));
+            break;
+        case 5: /* counter mode */
+            ++*source;
+            break;
+        }
+        *count = (*count - 1) & 0xffffu;
+        if (!*count)
+            machine->run.io[0x7c + channel] = 0;
+        return true;
+    }
+    return false;
+}
+
 /* hblank is the pulse on timer 0's external input, TI0. */
 static void step_timers(gs_machine *machine, bool hblank)
 {
@@ -191,7 +247,8 @@ static void step_timers(gs_machine *machine, bool hblank)
                 ++machine->run.timer01_count[timer] == machine->run.io[0x22 + timer];
             if (previous_match) {
                 machine->run.timer01_count[timer] = 0;
-                machine->run.io[0x73] |= (uint8_t)(0x08u << (4 * timer));
+                if (!gs_micro_dma(machine, 0x10 + timer))
+                    machine->run.io[0x73] |= (uint8_t)(0x08u << (4 * timer));
             }
         }
     }
@@ -355,7 +412,8 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
             if (!machine->run.trace.first_vblank)
                 machine->run.trace.first_vblank = machine->run.now;
             machine->run.video[0x10] |= 0x40;
-            machine->run.irq_pending = (machine->run.video[0] & 0x80) != 0;
+            machine->run.irq_pending = (machine->run.video[0] & 0x80) != 0 &&
+                                       !gs_micro_dma(machine, 0x0b);
         }
         step_adc(machine);
         /* A requested power-on waits until the firmware is ready for it. */

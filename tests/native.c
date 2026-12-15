@@ -1207,6 +1207,63 @@ static void hblank_clocks_timer_zero(gs_machine *machine)
     }
 }
 
+/* A micro-DMA channel whose start vector (7Ch-7Fh) names an interrupt takes one
+   transfer in place of that interrupt, and clears the vector after its last.
+   Games use it to rewrite a palette entry on every H-blank. */
+static void micro_dma(gs_machine *machine)
+{
+    static const uint8_t table[] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88};
+    struct { uint8_t vector, mode; unsigned count; unsigned moved; bool irq; } cases[] = {
+        {0x10, 0x00, 5, 5, true},  /* timer 0, byte, destination up: five copies of one byte,
+                                      then the interrupt is back */
+        {0x11, 0x00, 5, 0, true},  /* another vector: the interrupt stays pending */
+        {0x00, 0x00, 5, 0, true},  /* no channel started: the interrupt stays pending */
+        {0x10, 0x00, 0, 0, false}, /* a zero count is taken and does nothing */
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        CHECK(gs_reset(machine) == GS_OK);
+        machine->run.main.halted = true;
+        memcpy(machine->run.ram + 0x400, table, sizeof(table));
+        memset(machine->run.ram + 0x500, 0, 16);
+        machine->run.main.dma_source[2] = 0x4400;
+        machine->run.main.dma_dest[2] = 0x4500;
+        machine->run.main.dma_count[2] = cases[i].count;
+        machine->run.main.dma_mode[2] = cases[i].mode;
+        machine->run.io[0x7e] = cases[i].vector;
+        machine->run.video[0] = 0x40;
+        machine->run.io[0x20] = 0x81;
+        machine->run.io[0x22] = 1; /* every H-blank */
+        gs_frame frame;
+        CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+        for (unsigned k = 0; k < 8; ++k) /* the source holds still in mode 0 */
+            CHECK(machine->run.ram[0x500 + k] == (k < cases[i].moved ? table[0] : 0));
+        CHECK(((machine->run.io[0x73] & 8u) != 0) == cases[i].irq);
+        if (i == 0) {
+            CHECK(machine->run.main.dma_count[2] == 0 && machine->run.main.dma_dest[2] == 0x4505);
+            CHECK(machine->run.io[0x7e] == 0); /* the last transfer clears the vector */
+        } else if (cases[i].vector && cases[i].count) {
+            CHECK(machine->run.io[0x7e] == cases[i].vector);
+        }
+    }
+    /* Memory to I/O with a rising source, words: copies the table into palette RAM. */
+    CHECK(gs_reset(machine) == GS_OK);
+    machine->run.main.halted = true;
+    memcpy(machine->run.ram + 0x400, table, sizeof(table));
+    machine->run.main.dma_source[0] = 0x4400;
+    machine->run.main.dma_dest[0] = 0x8380;
+    machine->run.main.dma_count[0] = 2;
+    machine->run.main.dma_mode[0] = 0x09; /* mode 2, word */
+    machine->run.io[0x7c] = 0x0b;         /* the vertical blank */
+    machine->run.video[0] = 0x80;
+    gs_frame frame;
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK); /* the short first call ends before vblank */
+    CHECK(machine->run.main.dma_count[0] == 2);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(machine->run.video[0x380] == 0x11 && machine->run.video[0x381] == 0x02); /* high nibble only */
+    CHECK(machine->run.main.dma_source[0] == 0x4402 && machine->run.main.dma_count[0] == 1);
+    CHECK(!machine->run.irq_pending); /* taken by the channel, not the CPU */
+}
+
 static void real_time_clock(gs_machine *machine)
 {
     CHECK(gs_reset(machine) == GS_OK);
@@ -1330,6 +1387,7 @@ int main(int argc, char **argv)
     console_state(machine);
     real_time_clock(machine);
     hblank_clocks_timer_zero(machine);
+    micro_dma(machine);
     power_off_moves_a_stack_out_of_the_firmware_tables(machine);
     color_compatibility_palette(machine);
     power_and_battery(machine);

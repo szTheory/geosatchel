@@ -70,6 +70,9 @@ struct gs_machine {
 
 uint8_t gs_bus_read(gs_machine *machine, uint32_t address);
 void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value);
+/* A device raises interrupt vector number `vector` (the vector address / 4).
+   Returns true when a micro-DMA channel started by that vector took it. */
+bool gs_micro_dma(gs_machine *machine, unsigned vector);
 bool gs_cart_offset(const gs_machine *machine, uint32_t address, size_t *offset);
 uint8_t gs_flash_read(const gs_machine *machine, size_t offset);
 void gs_flash_write(gs_machine *machine, size_t offset, uint8_t value);

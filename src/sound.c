@@ -21,7 +21,7 @@ void gs_sound_write(gs_machine *machine, uint16_t address, uint8_t value)
         gs_psg_write(machine, address == 0x4000 ? 1u : 0u, value);
     else if (address == 0x8000)
         machine->run.io[0xbc] = value;
-    else if (address == 0xc000)
+    else if (address == 0xc000 && !gs_micro_dma(machine, 0x0c))
         machine->run.sound_irq_pending = true;
 }
 
