@@ -85,7 +85,8 @@ quit_press_twice = "false"
 | `geosatchel_power_button` | `r3`, `l3`, `r2`, `l2`, `r`, `l`, `select`, `disabled` |
 
 Options take effect when content loads. The language option applies to a
-console that has already been set up.
+console that has already been set up, and updates the firmware's settings sum
+so setup does not run again.
 
 ### Console settings
 
@@ -113,7 +114,9 @@ before jumping to it. It initializes the cartridge stack in work RAM.
 The cartridge calls and returns through that stack, checks the startup
 value and responds to A and Right while producing video and audio. The raw
 Color route checks the firmware size, reset and cartridge entry addresses,
-and cartridge mode. It accepts full 4 Mbit and 8 Mbit top-boot images and
+and cartridge mode. Color cartridges and monochrome ones both load; the Color
+firmware runs a monochrome cartridge in the video chip's compatibility mode.
+Original monochrome hardware is not emulated. It accepts full 4 Mbit and 8 Mbit top-boot images and
 uses the image size to identify and map the flash chip.
 
 ```sh

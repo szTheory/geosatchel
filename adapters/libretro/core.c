@@ -210,7 +210,7 @@ void retro_get_system_info(struct retro_system_info *info)
     *info = (struct retro_system_info){
         .library_name = "geosatchel",
         .library_version = "0.1.0-dev",
-        .valid_extensions = "ngc"
+        .valid_extensions = "ngc|ngp"
     };
 }
 

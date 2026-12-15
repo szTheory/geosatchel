@@ -44,8 +44,12 @@ int main(int argc, char **argv)
           GS_TRUNCATED_CART);
     CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size + 1) ==
           GS_UNSUPPORTED_GEOMETRY);
-    cart[0x23] = 0;
-    CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_WRONG_PROFILE);
+    cart[0x23] = 0x01;
+    CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_MALFORMED_CART);
+    cart[0x23] = 0; /* monochrome on the Color machine */
+    gs_machine *mono = gs_create(); /* leave the running session alone */
+    CHECK(mono && gs_load_color(mono, firmware, firmware_size, cart, cart_size) == GS_OK);
+    gs_destroy(mono);
     cart[0x23] = 0x10;
     cart[0x1e] = 0x28;
     CHECK(gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_MALFORMED_CART);

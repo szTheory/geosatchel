@@ -77,9 +77,9 @@ gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmwa
     if (entry < CART_BASE + 0x40 || entry >= CART_BASE + (cart_bytes < GS_CART_16MBIT_BYTES ?
                                                         cart_bytes : GS_CART_16MBIT_BYTES))
         return GS_MALFORMED_CART;
-    if (image[0x23] == 0)
-        return GS_WRONG_PROFILE;
-    if (image[0x23] != 0x10)
+    /* 10h is a Color cartridge. 00h is a monochrome one, which the Color
+       firmware runs in the video chip's compatibility mode. */
+    if (image[0x23] != 0x10 && image[0x23] != 0x00)
         return GS_MALFORMED_CART;
     return load(machine, rom, image, cart_bytes);
 }
