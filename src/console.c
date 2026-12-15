@@ -14,6 +14,16 @@ enum { RTC = 0x91, SYSTEM_LANGUAGE = 0x2f87, SETTINGS_SUM = 0x2c14 };
 enum { TABLES_REACH = 0x1c00, TABLES_END = 0x2800, REFUGE = 0x1f00, STACK_BYTES = 0x100 };
 static const uint8_t magic[] = {'G', 'S', 'C', 'S'};
 
+void gs_console_settings(const gs_machine *machine, uint8_t settings[GS_CONSOLE_SETTINGS_BYTES])
+{
+    /* The stock firmware sums these bytes. Compare the bytes themselves so
+       two different settings with the same sum still register as a change. */
+    const uint8_t *ram = machine->run.ram;
+    settings[0] = ram[SYSTEM_LANGUAGE];
+    memcpy(settings + 1, ram + 0x2c25, 7);
+    settings[8] = ram[0x2f94];
+}
+
 bool gs_is_powered_off(const gs_machine *machine)
 {
     return machine && machine->run.main.halted && machine->run.main.pc >= FIRMWARE_BASE &&

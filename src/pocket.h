@@ -6,7 +6,8 @@
 
 enum {
     CART_BASE = 0x200000, CART_HIGH_BASE = 0x800000, FIRMWARE_BASE = 0xff0000,
-    LINE_TICKS = 515, LINES = 199, SAMPLE_TICKS = GS_CLOCK / GS_AUDIO_RATE, PSG_TICKS = 32
+    LINE_TICKS = 515, LINES = 199, SAMPLE_TICKS = GS_CLOCK / GS_AUDIO_RATE, PSG_TICKS = 32,
+    GS_CONSOLE_SETTINGS_BYTES = 9
 };
 
 typedef struct {
@@ -64,6 +65,7 @@ struct gs_machine {
         uint16_t timer_prescale;
         uint8_t timer01_count[2], timer3_count;
         bool timer3_output;
+        bool clock_written;
         bool irq_pending, sound_irq_pending, power_nmi_pending, power_on_requested;
     } run;
 };
@@ -82,6 +84,7 @@ uint8_t gs_sound_read(gs_machine *machine, uint16_t address);
 void gs_sound_write(gs_machine *machine, uint16_t address, uint8_t value);
 void gs_sound_port_write(gs_machine *machine);
 void gs_clock_tick(gs_machine *machine);
+void gs_console_settings(const gs_machine *machine, uint8_t settings[GS_CONSOLE_SETTINGS_BYTES]);
 void gs_draw_line(gs_machine *machine, unsigned line);
 void gs_psg_reset(gs_machine *machine);
 void gs_psg_write(gs_machine *machine, unsigned side, uint8_t data);

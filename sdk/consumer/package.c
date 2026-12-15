@@ -91,12 +91,23 @@ static void media(const uint8_t *firmware, const char *cart_path, size_t flash_o
     CHECK(info.guest_generation == 0 && memcmp(span, "GSSV", 4) == 0);
     CHECK(memcmp(span + MEDIA_HEADER + CONSOLE, cart, cart_size) == 0);
     CHECK(first_pixel(instance, 0, 2) == 0x000000);
-
-    /* A copy leaves the machine as it was, and holding A writes the flash. */
-    CHECK(lf_copy_media(instance, span, extent, &info) == LF_OK);
-    CHECK(first_pixel(instance, 16, 2) == 0xff0000);
+    /* The authored BIOS sets the language at boot without touching flash. */
     CHECK(lf_copy_media(instance, span, extent, &info) == LF_OK);
     CHECK(info.guest_generation == 1);
+    CHECK(memcmp(span + MEDIA_HEADER + CONSOLE, cart, cart_size) == 0);
+    /* More than one second elapses, but natural clock ticks are not edits. */
+    CHECK(first_pixel(instance, 0, 70) == 0x000000);
+    CHECK(lf_copy_media(instance, span, extent, &info) == LF_OK && info.guest_generation == 1);
+    CHECK(first_pixel(instance, 64, 2) == 0x000000);
+    CHECK(lf_copy_media(instance, span, extent, &info) == LF_OK && info.guest_generation == 2);
+    CHECK(first_pixel(instance, 64, 2) == 0x000000);
+    CHECK(lf_copy_media(instance, span, extent, &info) == LF_OK && info.guest_generation == 2);
+    CHECK(memcmp(span + MEDIA_HEADER + CONSOLE, cart, cart_size) == 0);
+
+    /* A copy leaves the machine as it was, and holding A writes the flash. */
+    CHECK(first_pixel(instance, 16, 2) == 0xff0000);
+    CHECK(lf_copy_media(instance, span, extent, &info) == LF_OK);
+    CHECK(info.guest_generation == 3);
     CHECK(span[MEDIA_HEADER + CONSOLE + flash_offset] == 0xfe && cart[flash_offset] != 0xfe);
     CHECK(lf_import_media(instance, media_identity, span, extent) == LF_INVALID_ARGUMENT);
     CHECK(lf_destroy(&instance) == LF_OK);
@@ -122,6 +133,7 @@ static void media(const uint8_t *firmware, const char *cart_path, size_t flash_o
     CHECK(memcmp(roundtrip + MEDIA_HEADER + CONSOLE, cart, cart_size) == 0 && info.guest_generation == 0);
     CHECK(lf_import_media(instance, media_identity, span, extent) == LF_OK);
     CHECK(lf_copy_media(instance, roundtrip, extent, &info) == LF_OK);
+    CHECK(info.guest_generation == 1);
     CHECK(memcmp(roundtrip + MEDIA_HEADER + CONSOLE, span + MEDIA_HEADER + CONSOLE, cart_size) == 0);
     CHECK(first_pixel(instance, 0, 2) == 0xff0000);
     CHECK(lf_destroy(&instance) == LF_OK);
@@ -139,11 +151,11 @@ int main(int argc, char **argv)
     CHECK(lf_get_profile(diagnostic, package, &profile) == LF_OK);
     CHECK(strcmp(profile.effective_configuration_id, package) == 0);
     CHECK(profile.max_content_bytes == 16 + FIRMWARE + 4 * 1024 * 1024);
-    CHECK(profile.video_width == WIDTH && profile.max_work_units == 1);
+    CHECK(profile.video_width == WIDTH && profile.max_work_units == 1 && profile.behavior_revision == 2);
     lf_profile unchanged = {.struct_size = sizeof(unchanged)};
     CHECK(lf_get_profile(diagnostic, NULL, &unchanged) == LF_OK);
     CHECK(strcmp(unchanged.effective_configuration_id, "ngpc-authored-reset") == 0);
-    CHECK(unchanged.max_content_bytes == 512 * 1024);
+    CHECK(unchanged.max_content_bytes == 512 * 1024 && unchanged.behavior_revision == 1);
 
     size_t firmware_size = 0, cart_size = 0, size = 0;
     uint8_t *firmware = read_cart(argv[1], FIRMWARE + 1, &firmware_size);

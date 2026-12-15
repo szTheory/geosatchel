@@ -53,7 +53,7 @@ lf_status lf_geosatchel_profile(const char *configuration, lf_profile *out)
     *out = (lf_profile){
         .struct_size = sizeof(*out), .profile_id = LF_GEOSATCHEL_PROFILE,
         .core_id = "geosatchel", .build_id = GS_LIBFUTURO_BUILD_ID,
-        .api_revision = 1, .behavior_revision = 1, .input_mask = GS_BUTTONS & ~GS_POWER,
+        .api_revision = 1, .behavior_revision = package ? 2 : 1, .input_mask = GS_BUTTONS & ~GS_POWER,
         .max_work_units = 1, .max_guest_units = 1, .atomic_quantum_units = 1,
         .time_unit = LF_TIME_FRAME, .input_sampling = LF_INPUT_AT_ADVANCE_START,
         .video_format = LF_VIDEO_RGB24, .video_width = GS_WIDTH,
@@ -176,6 +176,9 @@ lf_status lf_geosatchel_run(lf_geosatchel_state *state, const lf_run_request *re
     if (request->video_capacity_bytes < extent || request->audio_capacity_samples < STEREO_SAMPLES)
         return LF_BUFFER_TOO_SMALL;
 
+    uint8_t settings_before[GS_CONSOLE_SETTINGS_BYTES];
+    if (state->package)
+        gs_console_settings(&state->machine, settings_before);
     gs_frame frame;
     if (gs_run_frame(&state->machine, state->buttons, &frame) != GS_OK) {
         out->stop_reason = LF_STOP_CORE_HALTED;
@@ -185,10 +188,17 @@ lf_status lf_geosatchel_run(lf_geosatchel_state *state, const lf_run_request *re
         memcpy(request->video_data + y * stride, frame.rgb24 + y * RGB_STRIDE, RGB_STRIDE);
     size_t samples = frame.audio_frames * 2;
     memcpy(request->audio_data, frame.stereo, samples * sizeof(*request->audio_data));
-    if (gs_flash_changed(&state->machine)) {
-        ++state->generation;
+    bool media_changed = gs_flash_changed(&state->machine);
+    if (media_changed)
         gs_flash_mark_saved(&state->machine);
+    if (state->package) {
+        uint8_t settings_after[GS_CONSOLE_SETTINGS_BYTES];
+        gs_console_settings(&state->machine, settings_after);
+        media_changed |= state->machine.run.clock_written ||
+                         memcmp(settings_before, settings_after, sizeof(settings_after)) != 0;
     }
+    if (media_changed)
+        ++state->generation;
     out->actual_units = 1;
     out->cumulative_units = ++state->frames;
     out->sampled_buttons = state->buttons;

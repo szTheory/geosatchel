@@ -173,6 +173,9 @@ def progress_pair(cart, slot=0x278100, base=0x200000):
                    store(base + 0x5555, 0xa0) + store(slot, value))
         irq += bytes.fromhex("c1 b0 00 21 c9 cc") + bytes((button, 0x66, len(program)))
         irq += program
+    # Option writes the clock hour without touching flash or the BIOS settings.
+    clock = store(0x94, 0x12)
+    irq += bytes.fromhex("c1 b0 00 21 c9 cc 40 66") + bytes((len(clock),)) + clock
     red = store(0x83e0, 0x0f)
     show = b"\xc2" + slot.to_bytes(3, "little") + bytes.fromhex("21 c9 cc 01")
     show += bytes((0x6e, len(red))) + red

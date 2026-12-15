@@ -69,16 +69,20 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
   16,739 bytes of console state (zeros when not stored), then the cartridge's
   flash image. The extent is 16 + 16,739 + the cartridge size. A copy never
   disturbs the running machine: the console state comes from switching off a
-  copy of it, and is left out when that does not finish. `guest_generation`
-  counts guest flash changes and imports, not console settings, so a host
-  that wants settings kept copies the span when it exits. Import is allowed
-  after a package load and before the first advance; a wrong identity returns
+  copy of it, and is left out when that does not finish. Package behavior
+  revision 2 increments `guest_generation` once per completed frame with a
+  flash change, a change to the settings bytes covered by the stock firmware
+  checksum, or a guest write that changes a clock register. A successful
+  import also increments it. Copy and automatic clock ticks leave the token
+  alone. Copy on exit to capture the latest clock and powered-off state.
+  Import is allowed after a package load and before the first positive advance
+  completes. A wrong identity returns
   `LF_UNSUPPORTED`, a bad span returns `LF_INVALID_ARGUMENT` and changes
   nothing, and an accepted one restores the console, swaps in the flash and
   powers on so the firmware starts the cartridge without first-time setup.
   The host owns where the bytes are written and should replace them
-  atomically. Media import, export and snapshots are
-  unavailable on this profile.
+  atomically. The authored-reset configuration has no media support. Neither
+  configuration offers snapshots.
 
 ## libretro diagnostic
 

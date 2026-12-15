@@ -324,6 +324,10 @@ void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
         case 0x73:
             value &= machine->run.io[0x73] | 0x77; /* Zero acknowledges a pending timer IRQ. */
             break;
+        case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97:
+            /* The RTC's automatic tick updates these registers directly. */
+            machine->run.clock_written |= machine->run.io[address] != value;
+            break;
         case 0xa0: case 0xa1:
             /* The main CPU reaches the tone ports while the sound CPU is off. */
             if (!machine->run.sound.enabled && machine->run.io[0xb8] == 0x55)
@@ -393,6 +397,7 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
         return GS_GUEST_FAULT;
 
     size_t samples = 0;
+    machine->run.clock_written = false;
     /* The gated power switch asserts NMI on release. */
     if ((machine->run.buttons & GS_POWER) && !(buttons & GS_POWER) &&
         (machine->run.io[0xb3] & 4u))
