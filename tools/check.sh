@@ -21,6 +21,7 @@ package_source=$("$work/build/sdk/consumer/gs-sdk-package" "$work/build/fixtures
 cp "$work/build/fixtures/color-diagnostic.ngc" "$work/diagnostic.ngc"
 cp "$work/build/fixtures/geosatchel-boot.bios" "$work/boot.bios"
 cp "$work/build/fixtures/boot-witness.ngc" "$work/witness.ngc"
+cp "$work/build/fixtures/progress-witness.ngc" "$work/progress.ngc"
 cmake --install "$work/build" --prefix "$work/staging"
 mv "$work/staging" "$work/relocated"
 cp -R "$root/sdk/consumer" "$work/consumer"
@@ -34,6 +35,7 @@ printf '%s\n' "$native" "source $source_sdk" "installed $installed"
 test "${native#*digest=}" = "${source_sdk#*digest=}"
 test "$source_sdk" = "$installed"
 package_installed=$("$work/consumer-build/gs-sdk-package" "$work/boot.bios" "$work/witness.ngc")
+"$work/consumer-build/gs-sdk-package" "$work/boot.bios" "$work/witness.ngc" "$work/progress.ngc" 0x78100 >/dev/null
 printf '%s\n' "$package_native" "source $package_source" "installed $package_installed"
 test "${package_native#*digest=}" = "${package_source#*digest=}"
 test "$package_source" = "$package_installed"

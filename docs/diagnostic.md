@@ -62,7 +62,22 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
   more than 16 + 65,536 + 4 MiB returns `LF_LIMIT_EXCEEDED`, and a cartridge
   size the machine refuses returns `LF_UNSUPPORTED`. A refused load leaves the
   instance ready for another. The package carries the firmware, so a host must
-  hold rights to the firmware it packs. Media import, export and snapshots are
+  hold rights to the firmware it packs.
+- A package load also enables media copy and import, as one span named
+  `geosatchel-ngpc-save-v1`: `GSSV`, version 1, flags (bit 0 says a console
+  state is stored) and the flash length as little-endian 32-bit words, then
+  16,739 bytes of console state (zeros when not stored), then the cartridge's
+  flash image. The extent is 16 + 16,739 + the cartridge size. A copy never
+  disturbs the running machine: the console state comes from switching off a
+  copy of it, and is left out when that does not finish. `guest_generation`
+  counts guest flash changes and imports, not console settings, so a host
+  that wants settings kept copies the span when it exits. Import is allowed
+  after a package load and before the first advance; a wrong identity returns
+  `LF_UNSUPPORTED`, a bad span returns `LF_INVALID_ARGUMENT` and changes
+  nothing, and an accepted one restores the console, swaps in the flash and
+  powers on so the firmware starts the cartridge without first-time setup.
+  The host owns where the bytes are written and should replace them
+  atomically. Media import, export and snapshots are
   unavailable on this profile.
 
 ## libretro diagnostic

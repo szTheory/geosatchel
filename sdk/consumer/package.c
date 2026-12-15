@@ -41,9 +41,100 @@ static lf_status load(lf_instance *instance, const void *bytes, size_t size, con
     return lf_load(instance, &request, &result);
 }
 
+static const char media_identity[] = "geosatchel-ngpc-save-v1";
+enum { CONSOLE = 16739, MEDIA_HEADER = 16 };
+
+static unsigned first_pixel(lf_instance *instance, unsigned buttons, unsigned frames)
+{
+    static uint8_t video[HEIGHT * STRIDE];
+    static int16_t audio[AUDIO];
+    lf_run_request request = {sizeof(request), 1, video, sizeof(video) - 1, STRIDE, audio, AUDIO};
+    lf_run_result result = {.struct_size = sizeof(result)};
+    lf_input input = {.struct_size = sizeof(input), .buttons = buttons};
+    CHECK(lf_set_input(instance, &input) == LF_OK);
+    for (unsigned i = 0; i < frames; ++i)
+        CHECK(lf_advance(instance, &request, &result) == LF_OK && result.actual_units == 1);
+    return (unsigned)video[0] << 16 | (unsigned)video[1] << 8 | video[2];
+}
+
+static lf_instance *start(const uint8_t *bytes, size_t size)
+{
+    lf_create_options options = {sizeof(options), NULL, NULL, NULL};
+    lf_instance *instance = NULL;
+    CHECK(lf_create(diagnostic, &options, &instance) == LF_OK);
+    CHECK(load(instance, bytes, size, package) == LF_OK);
+    return instance;
+}
+
+/* The progress witness writes a flash byte when A is held for two calls. */
+static void media(const uint8_t *firmware, const char *cart_path, size_t flash_offset)
+{
+    size_t cart_size = 0, size = 0;
+    uint8_t *cart = read_cart(cart_path, 4 * 1024 * 1024 + 1, &cart_size);
+    CHECK(cart);
+    uint8_t *bytes = build(firmware, FIRMWARE, cart, cart_size, &size);
+    uint32_t supported = 0;
+    CHECK(lf_get_capability(diagnostic, package, LF_CAP_IN_MEMORY_MEDIA_COPY, &supported) == LF_OK &&
+          supported == 1);
+    supported = 1;
+    CHECK(lf_get_capability(diagnostic, NULL, LF_CAP_IN_MEMORY_MEDIA_COPY, &supported) ==
+          LF_UNSUPPORTED && supported == 0);
+
+    size_t extent = MEDIA_HEADER + CONSOLE + cart_size;
+    uint8_t *span = malloc(extent), *roundtrip = malloc(extent);
+    CHECK(span && roundtrip);
+    lf_media_info info = {.struct_size = sizeof(info)};
+    lf_instance *instance = start(bytes, size);
+    CHECK(lf_copy_media(instance, span, extent - 1, &info) == LF_BUFFER_TOO_SMALL);
+    CHECK(lf_copy_media(instance, span, extent, &info) == LF_OK);
+    CHECK(strcmp(info.identity, media_identity) == 0 && info.extent_bytes == extent);
+    CHECK(info.guest_generation == 0 && memcmp(span, "GSSV", 4) == 0);
+    CHECK(memcmp(span + MEDIA_HEADER + CONSOLE, cart, cart_size) == 0);
+    CHECK(first_pixel(instance, 0, 2) == 0x000000);
+
+    /* A copy leaves the machine as it was, and holding A writes the flash. */
+    CHECK(lf_copy_media(instance, span, extent, &info) == LF_OK);
+    CHECK(first_pixel(instance, 16, 2) == 0xff0000);
+    CHECK(lf_copy_media(instance, span, extent, &info) == LF_OK);
+    CHECK(info.guest_generation == 1);
+    CHECK(span[MEDIA_HEADER + CONSOLE + flash_offset] == 0xfe && cart[flash_offset] != 0xfe);
+    CHECK(lf_import_media(instance, media_identity, span, extent) == LF_INVALID_ARGUMENT);
+    CHECK(lf_destroy(&instance) == LF_OK);
+
+    /* Without the save the witness starts black; the save brings the record back. */
+    instance = start(bytes, size);
+    CHECK(first_pixel(instance, 0, 2) == 0x000000);
+    CHECK(lf_destroy(&instance) == LF_OK);
+    instance = start(bytes, size);
+    CHECK(lf_import_media(instance, "other-identity", span, extent) == LF_UNSUPPORTED);
+    CHECK(lf_import_media(instance, media_identity, span, extent - 1) == LF_INVALID_ARGUMENT);
+    for (size_t offset = 0; offset < MEDIA_HEADER; ++offset) {
+        memcpy(roundtrip, span, extent);
+        roundtrip[offset] ^= 1;
+        CHECK(lf_import_media(instance, media_identity, roundtrip, extent) == LF_INVALID_ARGUMENT);
+    }
+    memcpy(roundtrip, span, extent);
+    roundtrip[8] = 1; /* says a console is stored, but the bytes are not one */
+    memset(roundtrip + MEDIA_HEADER, 0, CONSOLE);
+    CHECK(lf_import_media(instance, media_identity, roundtrip, extent) == LF_INVALID_ARGUMENT);
+    /* Every refusal left the instance as loaded: still no record. */
+    CHECK(lf_copy_media(instance, roundtrip, extent, &info) == LF_OK);
+    CHECK(memcmp(roundtrip + MEDIA_HEADER + CONSOLE, cart, cart_size) == 0 && info.guest_generation == 0);
+    CHECK(lf_import_media(instance, media_identity, span, extent) == LF_OK);
+    CHECK(lf_copy_media(instance, roundtrip, extent, &info) == LF_OK);
+    CHECK(memcmp(roundtrip + MEDIA_HEADER + CONSOLE, span + MEDIA_HEADER + CONSOLE, cart_size) == 0);
+    CHECK(first_pixel(instance, 0, 2) == 0xff0000);
+    CHECK(lf_destroy(&instance) == LF_OK);
+
+    free(span);
+    free(roundtrip);
+    free(bytes);
+    free(cart);
+}
+
 int main(int argc, char **argv)
 {
-    CHECK(argc == 3);
+    CHECK(argc == 3 || argc == 5);
     lf_profile profile = {.struct_size = sizeof(profile)};
     CHECK(lf_get_profile(diagnostic, package, &profile) == LF_OK);
     CHECK(strcmp(profile.effective_configuration_id, package) == 0);
@@ -59,6 +150,9 @@ int main(int argc, char **argv)
     uint8_t *cart = read_cart(argv[2], 4 * 1024 * 1024 + 1, &cart_size);
     CHECK(firmware && cart && firmware_size == FIRMWARE);
     uint8_t *good = build(firmware, firmware_size, cart, cart_size, &size);
+    uint8_t *firmware_copy = malloc(firmware_size);
+    CHECK(firmware_copy);
+    memcpy(firmware_copy, firmware, firmware_size);
 
     lf_create_options options = {sizeof(options), NULL, NULL, NULL};
     lf_instance *instance = NULL;
@@ -107,6 +201,9 @@ int main(int argc, char **argv)
     free(good);
     free(firmware);
     free(cart);
+    if (argc == 5)
+        media(firmware_copy, argv[3], (size_t)strtoul(argv[4], NULL, 0));
+    free(firmware_copy);
     printf("package: digest=%016" PRIx64 "\n", hash);
     return 0;
 }
