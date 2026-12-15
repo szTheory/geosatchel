@@ -1,6 +1,7 @@
 /* The console file is shared by every cartridge, so damage, truncation and a
    different firmware must all be refused rather than restored. */
 #define _POSIX_C_SOURCE 200809L
+#define _DARWIN_C_SOURCE /* mkdtemp */
 #include "save.h"
 
 #include <stdio.h>
