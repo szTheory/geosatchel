@@ -799,6 +799,8 @@ static void instruction_families(gs_machine *machine)
         {{0xb3, 0xa0}, 2, {0, 0, 0, 0x4800}, 0x01, 0x00, {0, 0, 0, 0x4800}, 0x01, 0x01},
         {{0xb3, 0x2c}, 2, {0x03, 0, 0, 0x4800}, 0x01, 0x00, {0x03, 0, 0, 0x4800}, 0x01, 0x08},
         {{0xb3, 0xaa}, 2, {0, 0, 0, 0x4800}, 0x00, 0x00, {0, 0, 0, 0x4800}, 0x50, 0x04},
+        /* MULA adds signed (XDE) * (XHL) and steps XHL back a word. */
+        {{0xd9, 0x19}, 2, {0, 1, 0x4800, 0x4800}, 0, 0xfffd, {0, 10, 0x4800, 0x47fe}, 0, 0xfffd},
         /* One-byte flag instructions. */
         {{0x12}, 1, {0}, 0x01, 0, {0}, 0x00, 0},
         {{0x12}, 1, {0}, 0x02, 0, {0}, 0x01, 0},
@@ -870,6 +872,25 @@ static void control_instructions(gs_machine *machine)
     CHECK((cpu->sr & 0xff) == 0xc1 && cpu->sp == 0x6000);
     STEP();
     CHECK(cpu->bank[0][3] == cpu->pc - 1 + 16);
+    static const uint8_t absolute[] = {
+        0x09, 0x5a,                         /* PUSH 5Ah */
+        0xf7, 0x00, 0x80, 0x00, 0x77, 0x00, /* LDX (80h),77h */
+        0x1c, 0x10, 0x40,                   /* CALL 4010h */
+    };
+    CHECK(gs_reset(machine) == GS_OK);
+    memcpy(machine->run.ram, absolute, sizeof(absolute));
+    memcpy(machine->run.ram + 0x10, "\x1a\x30\x40", 3); /* JP 4030h */
+    cpu->pc = 0x4000;
+    cpu->sp = 0x6000;
+    STEP();
+    CHECK(cpu->sp == 0x5fff && machine->run.ram[0x1fff] == 0x5a);
+    STEP();
+    CHECK(machine->run.io[0x80] == 0x77 && cpu->pc == 0x4008);
+    STEP();
+    CHECK(cpu->pc == 0x4010 && cpu->sp == 0x5ffb);
+    CHECK(machine->run.ram[0x1ffb] == 0x0b && machine->run.ram[0x1ffc] == 0x40);
+    STEP();
+    CHECK(cpu->pc == 0x4030);
 #undef STEP
 }
 
