@@ -1154,8 +1154,17 @@ static void console_state(gs_machine *machine)
     CHECK(cpu->dma_mode[3] == 0x10 && machine->run.ram[0x3fff] == 0x77);
     CHECK(gs_console_save(machine, again, sizeof(again)) == GS_OK);
     CHECK(memcmp(state, again, sizeof(state)) == 0);
+    /* The settings sum follows the language, carry and borrow included. */
+    machine->run.ram[0x2c14] = 0x00;
+    machine->run.ram[0x2c15] = 0x01;
     CHECK(gs_set_language(machine, GS_LANGUAGE_JAPANESE) == GS_OK);
     CHECK(machine->run.ram[0x2f87] == 0);
+    CHECK(machine->run.ram[0x2c14] == 0xff && machine->run.ram[0x2c15] == 0x00);
+    CHECK(gs_set_language(machine, GS_LANGUAGE_JAPANESE) == GS_OK);
+    CHECK(machine->run.ram[0x2c14] == 0xff && machine->run.ram[0x2c15] == 0x00);
+    CHECK(gs_set_language(machine, GS_LANGUAGE_ENGLISH) == GS_OK);
+    CHECK(machine->run.ram[0x2c14] == 0x00 && machine->run.ram[0x2c15] == 0x01);
+    CHECK(gs_set_language(machine, GS_LANGUAGE_JAPANESE) == GS_OK);
     CHECK(gs_set_language(machine, (gs_language)2) == GS_INVALID_ARGUMENT);
 }
 

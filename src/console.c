@@ -5,7 +5,9 @@
 
 #include <string.h>
 
-enum { RTC = 0x91, SYSTEM_LANGUAGE = 0x2f87 /* RAM offset of 6F87h */ };
+/* RAM offsets of the language at 6F87h and of the firmware's 16-bit sum over
+   its settings at 6C14h. */
+enum { RTC = 0x91, SYSTEM_LANGUAGE = 0x2f87, SETTINGS_SUM = 0x2c14 };
 /* The firmware builds its power-off tasks from 6000h up, on whatever stack the
    game left. RAM offsets: the lowest stack pointer whose frames can reach the
    tables, their end, where the stack goes instead, and how much of it. */
@@ -133,7 +135,13 @@ gs_status gs_set_language(gs_machine *machine, gs_language language)
 {
     if (!machine || (language != GS_LANGUAGE_JAPANESE && language != GS_LANGUAGE_ENGLISH))
         return GS_INVALID_ARGUMENT;
-    machine->run.ram[SYSTEM_LANGUAGE] = (uint8_t)language;
+    /* The firmware runs first-time setup again if the sum disagrees. */
+    uint8_t *ram = machine->run.ram;
+    unsigned sum = ram[SETTINGS_SUM] | (unsigned)ram[SETTINGS_SUM + 1] << 8;
+    sum += (unsigned)language - ram[SYSTEM_LANGUAGE];
+    ram[SETTINGS_SUM] = (uint8_t)sum;
+    ram[SETTINGS_SUM + 1] = (uint8_t)(sum >> 8);
+    ram[SYSTEM_LANGUAGE] = (uint8_t)language;
     return GS_OK;
 }
 
