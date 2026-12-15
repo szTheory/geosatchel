@@ -57,8 +57,16 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
 
 Configure with `-DGS_BUILD_LIBRETRO=ON` to build the shared core. It
 negotiates XRGB8888 video, uses the machine's frame and audio rates, and
-maps Option to RetroPad Start and Select, and the power switch to RetroPad
-R, the right shoulder button. Keep R free of frontend hotkeys.
+maps Option to RetroPad Start and the power switch to RetroPad Select. Do not
+use Select as the frontend hotkey modifier or enable a Start+Select quit
+combination for this core. A core override can scope both:
+
+```
+input_enable_hotkey_btn = "7"        # left stick click, SDL2 numbering
+input_exit_emulator_btn = "6"        # with the modifier: quit
+input_reset_btn = "nul"
+input_quit_gamepad_combo = "0"
+```
 The harness exercises the authored
 cartridge through the shared ABI. Stock firmware and retail cartridges
 still require their own boot qualification.

@@ -14,7 +14,7 @@ static const struct {
     {"a", RETRO_DEVICE_ID_JOYPAD_A}, {"b", RETRO_DEVICE_ID_JOYPAD_B},
     {"up", RETRO_DEVICE_ID_JOYPAD_UP}, {"down", RETRO_DEVICE_ID_JOYPAD_DOWN},
     {"left", RETRO_DEVICE_ID_JOYPAD_LEFT}, {"right", RETRO_DEVICE_ID_JOYPAD_RIGHT},
-    {"option", RETRO_DEVICE_ID_JOYPAD_SELECT}, {"power", RETRO_DEVICE_ID_JOYPAD_R}
+    {"option", RETRO_DEVICE_ID_JOYPAD_START}, {"power", RETRO_DEVICE_ID_JOYPAD_SELECT}
 };
 static uint16_t input_frames[MAX_CALLS + 1];
 static const char *system_directory, *save_directory, *capture_directory;
@@ -118,9 +118,9 @@ static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id
 {
     if (port != 0 || device != RETRO_DEVICE_JOYPAD || index != 0)
         return 0;
-    if (id == RETRO_DEVICE_ID_JOYPAD_R && frame_number == power_at)
+    if (id == RETRO_DEVICE_ID_JOYPAD_SELECT && frame_number == power_at)
         return 1;
-    if (id == RETRO_DEVICE_ID_JOYPAD_SELECT &&
+    if (id == RETRO_DEVICE_ID_JOYPAD_START &&
         frame_number >= option_first && frame_number <= option_last)
         return 1;
     return id < 16 && (input_frames[frame_number] & (1u << id)) != 0;

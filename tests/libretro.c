@@ -55,13 +55,13 @@ static bool frontend(unsigned command, void *data)
             described |= 1u << input->id;
             ++descriptors;
             ++input;
-            CHECK(descriptors <= 9);
-            if (input->id == RETRO_DEVICE_ID_JOYPAD_R)
+            CHECK(descriptors <= 8);
+            if (input->id == RETRO_DEVICE_ID_JOYPAD_SELECT)
                 CHECK(!strcmp(input->description, "Power"));
             if (input->id == RETRO_DEVICE_ID_JOYPAD_START)
                 CHECK(!strcmp(input->description, "Option"));
         }
-        CHECK(descriptors == 9 && (described & (1u << RETRO_DEVICE_ID_JOYPAD_R)));
+        CHECK(descriptors == 8 && (described & (1u << RETRO_DEVICE_ID_JOYPAD_SELECT)));
         return true;
     }
     return false;
@@ -165,13 +165,12 @@ int main(int argc, char **argv)
     static const unsigned ids[] = {
         RETRO_DEVICE_ID_JOYPAD_UP, RETRO_DEVICE_ID_JOYPAD_DOWN,
         RETRO_DEVICE_ID_JOYPAD_LEFT, RETRO_DEVICE_ID_JOYPAD_RIGHT,
-        RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_SELECT,
-        RETRO_DEVICE_ID_JOYPAD_START /* Option again. */
+        RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_START
     };
     static const unsigned char irq_head[] = {0xc1, 0xb0, 0, 0x21, 0xc9, 0xcc, 0x10};
     CHECK(memcmp(cart + 0x200, irq_head, sizeof(irq_head)) == 0);
     for (unsigned bit = 0; bit < sizeof(ids) / sizeof(ids[0]); ++bit) {
-        cart[0x206] = (unsigned char)(1u << (bit < 7 ? bit : 6));
+        cart[0x206] = (unsigned char)(1u << bit);
         inputs = 1u << ids[bit];
         if (bit == 0 || bit == 3)
             inputs = (1u << RETRO_DEVICE_ID_JOYPAD_UP) | (1u << RETRO_DEVICE_ID_JOYPAD_RIGHT);
