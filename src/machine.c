@@ -159,19 +159,24 @@ static void timer3_output(gs_machine *machine, bool level)
     machine->run.timer3_output = level;
 }
 
-static void step_timers(gs_machine *machine)
+/* hblank is the pulse on timer 0's external input, TI0. */
+static void step_timers(gs_machine *machine, bool hblank)
 {
     uint8_t run = machine->run.io[0x20];
-    if (!(run & 0x80))
+    bool prescaler = (run & 0x80) != 0;
+    if (prescaler)
+        ++machine->run.timer_prescale;
+    else if (!hblank)
         return;
-    ++machine->run.timer_prescale;
     unsigned timer01_mode = machine->run.io[0x24];
     if ((run & 3u) && !(timer01_mode & 0xc0)) {
         static const unsigned divisor[2][4] = {{0, 128, 512, 2048}, {0, 128, 2048, 32768}};
         bool previous_match = false;
         for (unsigned timer = 0; timer < 2; ++timer) {
             unsigned clock = divisor[timer][(timer01_mode >> (2 * timer)) & 3u];
-            bool edge = clock ? !(machine->run.timer_prescale & (clock - 1)) : previous_match;
+            /* Clock 0 is TI0 for timer 0 and timer 0's output for timer 1. */
+            bool edge = clock ? prescaler && !(machine->run.timer_prescale & (clock - 1)) :
+                        timer ? previous_match : hblank;
             previous_match = (run & (1u << timer)) && edge &&
                 ++machine->run.timer01_count[timer] == machine->run.io[0x22 + timer];
             if (previous_match) {
@@ -181,6 +186,8 @@ static void step_timers(gs_machine *machine)
         }
     }
 
+    if (!prescaler)
+        return;
     unsigned mode = machine->run.io[0x28];
     unsigned clock = (mode >> 2) & 3u;
     if (!(run & 8u) || (mode & 0xc0) || !clock)
@@ -343,7 +350,11 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
         }
         gs_main_step(machine);
         if (machine->run.fault.cpu == GS_CPU_NONE) {
-            step_timers(machine);
+            /* The video chip pulses at the end of lines 0 to 150 and of the
+               last line of the frame, when 8000h bit 6 asks it to. */
+            bool hblank = tick % LINE_TICKS == 0 && tick / LINE_TICKS < GS_HEIGHT &&
+                          (machine->run.video[0] & 0x40);
+            step_timers(machine, hblank);
             gs_sound_step(machine);
         }
         if (machine->run.fault.cpu != GS_CPU_NONE) {

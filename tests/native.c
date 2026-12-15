@@ -1177,6 +1177,25 @@ static void power_off_moves_a_stack_out_of_the_firmware_tables(gs_machine *machi
     CHECK(machine->run.ram[0x1f00] == 0xab);
 }
 
+/* Timer 0 on its external input counts H-blank pulses, which is how games
+   split the screen. There is one per line 0 to 150 and one before line 0. */
+static void hblank_clocks_timer_zero(gs_machine *machine)
+{
+    static const struct { uint8_t enable, run; unsigned count; } cases[] = {
+        {0x40, 0x81, 152}, {0x00, 0x81, 0}, {0x40, 0x80, 0}, {0x40, 0x01, 152},
+    };
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        CHECK(gs_reset(machine) == GS_OK);
+        machine->run.main.halted = true; /* nothing else touches the registers */
+        machine->run.video[0] = cases[i].enable;
+        machine->run.io[0x20] = cases[i].run;
+        machine->run.io[0x22] = 200;
+        gs_frame frame;
+        CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+        CHECK(machine->run.timer01_count[0] == cases[i].count);
+    }
+}
+
 static void real_time_clock(gs_machine *machine)
 {
     CHECK(gs_reset(machine) == GS_OK);
@@ -1299,6 +1318,7 @@ int main(int argc, char **argv)
     sound_chip(machine);
     console_state(machine);
     real_time_clock(machine);
+    hblank_clocks_timer_zero(machine);
     power_off_moves_a_stack_out_of_the_firmware_tables(machine);
     color_compatibility_palette(machine);
     power_and_battery(machine);
