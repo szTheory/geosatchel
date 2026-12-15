@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <title>Geosatchel Pocket Color Player</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/player.css" />
+    <script type="module" src="/player.mjs"></script>
+  </head>
+  <body>
+    <main class="page">
+      <header class="page-header">
+        <h1>Pocket Color</h1>
+
+      </header>
+
+      <p id="player-status" class="status" role="status" aria-live="polite" aria-atomic="true">
+        Preparing emulator…
+      </p>
+
+      <div class="player-layout">
+        <section class="controls-panel" aria-label="Game controls">
+          <h2 id="session-heading">No cartridge selected</h2>
+          <label class="file-label" for="firmware-file">Pocket Color firmware</label>
+          <input id="firmware-file" class="file-input" type="file" disabled />
+          <label class="file-label" for="content-file">Cartridge</label>
+          <input id="content-file" class="file-input" type="file"
+            aria-describedby="file-error" disabled />
+          <p id="file-replacement-help" class="fine-print" hidden>
+            Changing a file ends this session. Save progress first to keep it.
+          </p>
+          <p id="file-error" class="error" hidden></p>
+
+          <div class="session-actions" aria-label="Session actions">
+            <button id="start-session" class="button button-primary" type="button" disabled>
+              Start session
+            </button>
+            <button id="resume-session" class="button" type="button" hidden>
+              Resume session
+            </button>
+            <button id="pause-session" class="button" type="button" hidden>
+              Pause session
+            </button>
+            <button id="stop-session" class="button button-stop" type="button" hidden>
+              Stop session
+            </button>
+          </div>
+          <div class="session-actions">
+            <button id="save-progress" class="button" type="button" hidden>Save progress</button>
+          </div>
+          <p id="save-status" role="status" aria-live="polite"></p>
+
+          <div class="audio-status">
+            <p id="audio-copy">Audio starts when you start a session.</p>
+            <button id="resume-audio" class="button button-small" type="button" hidden>
+              Resume audio
+            </button>
+          </div>
+        </section>
+
+        <section class="screen-panel" aria-label="Game screen">
+          <div class="screen-frame">
+            <canvas
+              id="playfield"
+              width="160"
+              height="152"
+              tabindex="0"
+              aria-label="Pocket Color game screen"
+              aria-describedby="play-instructions"
+            ></canvas>
+          </div>
+          <p id="play-instructions" class="play-instructions">
+            Focus the game screen to play. Arrow keys move, Z is A, X is B, and Enter is Option. Tab to leave.
+          </p>
+        </section>
+      </div>
+
+    </main>
+  </body>
+</html>
