@@ -100,8 +100,7 @@ gs_status gs_reset(gs_machine *machine)
     machine->run.trace.reset_pc = machine->run.main.pc;
     machine->run.video[4] = 255;
     machine->run.video[5] = 255;
-    machine->run.tone.volume[0] = 15;
-    machine->run.tone.volume[1] = 15;
+    gs_psg_reset(machine);
     return GS_OK;
 }
 
@@ -251,6 +250,15 @@ void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
         case 0x73:
             value &= machine->run.io[0x73] | 0x77; /* Zero acknowledges a pending timer IRQ. */
             break;
+        case 0xa0: case 0xa1:
+            /* The main CPU reaches the tone ports while the sound CPU is off. */
+            if (!machine->run.sound.enabled && machine->run.io[0xb8] == 0x55)
+                gs_psg_write(machine, address == 0xa1 ? 0u : 1u, value);
+            break;
+        case 0xb8:
+            if (value == 0xaa)
+                gs_psg_reset(machine);
+            break;
         case 0xb9:
             if (value == 0x55) {
                 machine->run.sound = (gs_sound_cpu){
@@ -337,8 +345,10 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame)
             return GS_GUEST_FAULT;
         }
         ++machine->run.now;
+        if (machine->run.now % PSG_TICKS == 0)
+            gs_psg_step(machine);
         if (machine->run.now % SAMPLE_TICKS == 0) {
-            gs_tone_sample(machine, machine->run.audio + 2 * samples);
+            gs_audio_sample(machine, machine->run.audio + 2 * samples);
             ++samples;
         }
     }

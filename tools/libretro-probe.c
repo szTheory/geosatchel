@@ -17,6 +17,7 @@ static const struct {
     {"option", RETRO_DEVICE_ID_JOYPAD_START}, {"power", RETRO_DEVICE_ID_JOYPAD_SELECT}
 };
 static uint16_t input_frames[MAX_CALLS + 1];
+static FILE *audio_file;
 static const char *system_directory, *save_directory, *capture_directory;
 static unsigned null_video, nonblank_video, audio_callbacks, nonzero_audio;
 static unsigned case_number, frame_number, run_calls;
@@ -105,6 +106,11 @@ static void video(const void *data, unsigned width, unsigned height, size_t pitc
 static size_t audio(const int16_t *data, size_t frames)
 {
     ++audio_callbacks;
+    if (audio_file && fwrite(data, 2 * sizeof(*data), frames, audio_file) != frames) {
+        fclose(audio_file);
+        audio_file = NULL;
+        puts("audio capture could not be written");
+    }
     for (size_t i = 0; i < frames * 2; ++i) {
         if (data[i] != 0) {
             ++nonzero_audio;
@@ -190,6 +196,14 @@ int main(int argc, char **argv)
         }
         capture_every = (unsigned)count;
     }
+    const char *sound = getenv("GS_PROBE_AUDIO_FILE");
+    if (sound) {
+        audio_file = fopen(sound, "wbx");
+        if (!audio_file) {
+            fputs("GS_PROBE_AUDIO_FILE must name a new writable file.\n", stderr);
+            return 2;
+        }
+    }
     const char *option = getenv("GS_PROBE_OPTION_RANGE");
     if (option) {
         char *separator, *end;
@@ -266,5 +280,7 @@ int main(int argc, char **argv)
         retro_unload_game();
     }
     retro_deinit();
+    if (audio_file && fclose(audio_file))
+        result = 1;
     return result;
 }

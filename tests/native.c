@@ -44,7 +44,7 @@ static uint64_t run(gs_machine *m, unsigned char *cart, size_t size)
             /* The 192-count divider toggles every 192 x 32 ticks,
                or 48 output samples. Check two edges after both sides unmute. */
             int16_t level = frame.stereo[2 * 700];
-            CHECK(level == 4096 || level == -4096);
+            CHECK(level == 2048 || level == -2048);
             CHECK(frame.stereo[2 * 748] == -level);
             CHECK(frame.stereo[2 * 796] == level);
         }
@@ -1017,6 +1017,100 @@ static void sound_cpu_groups(gs_machine *machine)
     CHECK(machine->run.ram[0x3106] == 0x03 && machine->run.ram[0x3109] == 0x04);
 }
 
+/* Count rising edges and the peak over whole frames of generated audio. */
+static void listen(gs_machine *machine, unsigned samples, unsigned side,
+                   unsigned *rises, int *peak)
+{
+    int16_t previous = 0, stereo[2];
+    *rises = 0;
+    *peak = 0;
+    for (unsigned i = 0; i < samples; ++i) {
+        for (unsigned step = 0; step < 4; ++step)
+            gs_psg_step(machine);
+        gs_audio_sample(machine, stereo);
+        if (previous <= 0 && stereo[side] > 0)
+            ++*rises;
+        previous = stereo[side];
+        int size = stereo[side] < 0 ? -stereo[side] : stereo[side];
+        if (size > *peak)
+            *peak = size;
+    }
+}
+
+static void tone_period(gs_machine *machine, unsigned voice, unsigned period)
+{
+    gs_psg_write(machine, 0, (uint8_t)(0x80 | voice << 5 | (period & 15)));
+    gs_psg_write(machine, 0, (uint8_t)(period >> 4));
+}
+
+static void sound_chip(gs_machine *machine)
+{
+    unsigned rises;
+    int peak;
+    /* Each voice sounds at 3.072 MHz / (32 * period): period 96 is 1 kHz. */
+    for (unsigned voice = 0; voice < 3; ++voice) {
+        for (unsigned side = 0; side < 2; ++side) {
+            CHECK(gs_reset(machine) == GS_OK);
+            machine->run.io[0xb8] = 0x55;
+            tone_period(machine, voice, 96);
+            gs_psg_write(machine, side, (uint8_t)(0x90 | voice << 5));
+            listen(machine, GS_AUDIO_RATE, side, &rises, &peak);
+            CHECK(rises >= 999 && rises <= 1001 && peak == 2048);
+            listen(machine, 4800, side ^ 1u, &rises, &peak);
+            CHECK(peak == 0);
+        }
+    }
+    /* Three voices add; attenuation steps down and 15 is silent. */
+    CHECK(gs_reset(machine) == GS_OK);
+    machine->run.io[0xb8] = 0x55;
+    for (unsigned voice = 0; voice < 3; ++voice) {
+        tone_period(machine, voice, 96);
+        gs_psg_write(machine, 0, (uint8_t)(0x90 | voice << 5));
+    }
+    listen(machine, 4800, 0, &rises, &peak);
+    CHECK(peak == 3 * 2048);
+    gs_psg_write(machine, 0, 0x9f);
+    gs_psg_write(machine, 0, 0xbf);
+    gs_psg_write(machine, 0, 0xd1);
+    listen(machine, 4800, 0, &rises, &peak);
+    CHECK(peak == 1627);
+    /* Rewriting a period does not restart the wave. */
+    tone_period(machine, 2, 96);
+    gs_psg_write(machine, 0, 0xd0);
+    unsigned total = 0;
+    for (unsigned i = 0; i < 1000; ++i) {
+        tone_period(machine, 2, 96);
+        listen(machine, 48, 0, &rises, &peak);
+        total += rises;
+    }
+    CHECK(total >= 990 && total <= 1010);
+    /* White and periodic noise differ, and follow the right port's period. */
+    static const uint8_t noise[] = {0xe0, 0xe4};
+    unsigned edges[2];
+    for (unsigned i = 0; i < 2; ++i) {
+        CHECK(gs_reset(machine) == GS_OK);
+        machine->run.io[0xb8] = 0x55;
+        gs_psg_write(machine, 0, 0xf0);
+        gs_psg_write(machine, 1, noise[i]);
+        listen(machine, GS_AUDIO_RATE, 0, &edges[i], &peak);
+        CHECK(peak == 2048);
+    }
+    CHECK(edges[0] >= 398 && edges[0] <= 402); /* 6 kHz shifts, 15-bit loop. */
+    CHECK(edges[1] > 600);
+    /* The DAC is heard on its own side, and a held level fades out. */
+    CHECK(gs_reset(machine) == GS_OK);
+    int16_t stereo[2];
+    gs_bus_write(machine, 0xa2, 0xff);
+    gs_audio_sample(machine, stereo);
+    CHECK(stereo[0] == 255 * 96 && stereo[1] == 0);
+    for (unsigned i = 0; i < GS_AUDIO_RATE; ++i)
+        gs_audio_sample(machine, stereo);
+    CHECK(stereo[0] >= 0 && stereo[0] < 400);
+    gs_bus_write(machine, 0xa3, 0x80);
+    gs_audio_sample(machine, stereo);
+    CHECK(stereo[1] == 128 * 96);
+}
+
 /* Games poll the scanline register to find vblank, which starts at line 152. */
 static void raster_line(gs_machine *machine)
 {
@@ -1108,6 +1202,7 @@ int main(int argc, char **argv)
     large_cartridges(machine);
     raster_line(machine);
     sound_cpu_groups(machine);
+    sound_chip(machine);
     color_compatibility_palette(machine);
     power_and_battery(machine);
     sound_load_word(machine);

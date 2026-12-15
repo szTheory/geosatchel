@@ -129,6 +129,8 @@ Set `GS_PROBE_CAPTURE_DIRECTORY` to an existing private directory to write
 the final frame for each case as an RGB PPM. The probe exits with an error
 if it cannot capture a requested frame and refuses to overwrite a capture.
 Set `GS_PROBE_CAPTURE_EVERY=N` to also write every Nth frame.
+Set `GS_PROBE_AUDIO_FILE` to a new file to keep the run's audio as raw
+48 kHz, 16-bit, little-endian stereo.
 Keep private media and logs out of the source tree.
 
 ## Corpus sweep

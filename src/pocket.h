@@ -6,15 +6,15 @@
 
 enum {
     CART_BASE = 0x200000, CART_HIGH_BASE = 0x800000, FIRMWARE_BASE = 0xff0000,
-    LINE_TICKS = 515, LINES = 199, SAMPLE_TICKS = GS_CLOCK / GS_AUDIO_RATE
+    LINE_TICKS = 515, LINES = 199, SAMPLE_TICKS = GS_CLOCK / GS_AUDIO_RATE, PSG_TICKS = 32
 };
 
 typedef struct {
-    uint16_t period;
-    uint8_t volume[2];
-    uint8_t latch[2];
-    uint64_t phase_start;
-} gs_tone;
+    uint16_t period[3], noise_period, count[4], lfsr;
+    uint8_t attenuation[4][2], latch[2], noise_control;
+    bool high[3];
+    int32_t sum[2], input[2], blocked[2];
+} gs_psg;
 
 typedef struct {
     uint32_t pc, sp;
@@ -54,7 +54,7 @@ struct gs_machine {
         int16_t audio[GS_MAX_AUDIO_FRAMES * 2];
         gs_main_cpu main;
         gs_sound_cpu sound;
-        gs_tone tone;
+        gs_psg psg;
         gs_trace trace;
         gs_guest_fault fault;
         uint64_t now;
@@ -79,6 +79,9 @@ uint8_t gs_sound_read(gs_machine *machine, uint16_t address);
 void gs_sound_write(gs_machine *machine, uint16_t address, uint8_t value);
 void gs_sound_port_write(gs_machine *machine);
 void gs_draw_line(gs_machine *machine, unsigned line);
-void gs_tone_sample(const gs_machine *machine, int16_t *stereo);
+void gs_psg_reset(gs_machine *machine);
+void gs_psg_write(gs_machine *machine, unsigned side, uint8_t data);
+void gs_psg_step(gs_machine *machine);
+void gs_audio_sample(gs_machine *machine, int16_t *stereo);
 
 #endif
