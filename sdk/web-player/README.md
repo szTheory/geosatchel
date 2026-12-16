@@ -48,6 +48,77 @@ Keep the firmware, carts and saves outside the served assets directory.
 Stop the server with Ctrl-C. Remove the temporary build directory when
 finished.
 
+## Installed Mac bundle
+
+The installed bundle is an unpacked, user-local application. It requires
+Node.js 22 or later and the installed Google Chrome app. It contains the
+player assets, a loopback-only host, the launcher and this documentation; it
+does not include firmware, cartridges, saves or playtest evidence.
+
+After building the assets above, package and install the identified build:
+
+```sh
+node sdk/web-player/install-macos.mjs package \
+  --assets "$work/player/assets" \
+  --output "$work/Geosatchel Pocket Color A" \
+  --label 2026.12.15-a
+node sdk/web-player/install-macos.mjs install \
+  --bundle "$work/Geosatchel Pocket Color A"
+```
+
+The package command prints the build ID. The sorted file inventory, SHA-256
+digests, label and build ID are also in `manifest.json`. The ID is derived
+from the canonical JSON bytes of the label and inventory. Build a second
+package with a different label to identify an update:
+
+```sh
+node sdk/web-player/install-macos.mjs package \
+  --assets "$work/player/assets" \
+  --output "$work/Geosatchel Pocket Color B" \
+  --label 2026.12.15-b
+"$HOME/Applications/Geosatchel Pocket Color/install-macos.mjs" update \
+  --bundle "$work/Geosatchel Pocket Color B"
+```
+
+To return to the previous build, run:
+
+```sh
+"$HOME/Applications/Geosatchel Pocket Color/install-macos.mjs" rollback
+```
+
+Double-click `Play Pocket Color.command` in
+`~/Applications/Geosatchel Pocket Color` to launch the installed player in
+Chrome. The launcher uses the Node executable recorded at installation, so
+Finder does not need a shell PATH. The default origin is
+`http://127.0.0.1:4173/`. A different port can be selected only during a fresh
+installation with `--port`; updates, rollback and relaunch retain the
+installed port and origin.
+
+The dedicated Chrome profile lives at
+`~/Library/Application Support/Geosatchel/Pocket Color/Chrome`, outside the
+replaceable install payload. Keep that profile when updating or rolling back:
+the browser stores progress in IndexedDB for the fixed origin. Each launch
+validates and snapshots one complete build before it starts the local server.
+Published build folders remain available to live hosts and rollback.
+
+In the installed player, select the local 64 KiB firmware and full cartridge,
+choose **Start session**, and select **Save progress**. Wait for **Progress
+saved**, then quit the dedicated Chrome window and launcher normally before
+relaunching. Re-select the same files; **Saved progress restored** confirms
+the browser accepted the record before starting the game.
+
+If launch reports a port conflict at the configured origin, another process
+owns that exact loopback port. Close the application using the printed
+origin, then double-click the launcher again. The failed launch does not start
+Chrome or change the selected build or profile.
+
+For isolated testing, `install` also accepts `--root DIR` and
+`--data-root DIR`. `--data-root` is the parent of the `Chrome` profile. Keep
+the install and profile paths separate; an existing nonempty Chrome profile
+without the Geosatchel ownership marker is refused. Initial installation
+never replaces an existing directory. Use the installed `update` and
+`rollback` commands to switch builds.
+
 ## Qualification
 
 The host uses the `geosatchel-ngpc-diagnostic-v1` profile with the
