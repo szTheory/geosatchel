@@ -12,6 +12,7 @@
 enum { WIDTH = 160, HEIGHT = 152, STRIDE = WIDTH * 3 + 1, AUDIO = 1602, FIRMWARE = 64 * 1024 };
 static const char diagnostic[] = "geosatchel-ngpc-diagnostic-v1";
 static const char package[] = "ngpc-package-boot";
+static const char original_configuration[] = "ngp-authored-diagnostic";
 
 static void put(uint8_t *at, uint32_t value)
 {
@@ -144,8 +145,96 @@ static void media(const uint8_t *firmware, const char *cart_path, size_t flash_o
     free(cart);
 }
 
+static void check_original_tone(const int16_t *audio, size_t frames, unsigned frame)
+{
+    unsigned edges = 0;
+    size_t first = frames;
+    int previous_sign = 0;
+    for (size_t i = 0; i < frames; ++i) {
+        int sign = (audio[2 * i] > 0) - (audio[2 * i] < 0);
+        if (!sign)
+            continue;
+        if (first == frames)
+            first = i;
+        edges += previous_sign != 0 && sign != previous_sign;
+        previous_sign = sign;
+    }
+    if (frame == 0) {
+        CHECK(first == frames);
+    } else {
+        /* The 500 Hz square wave starts during the first VBlank. */
+        CHECK(first < 16);
+        CHECK(edges >= 15 && edges <= 17);
+    }
+}
+
+static void original(const char *firmware_path, const char *cart_path)
+{
+    enum { CART = 512 * 1024 };
+    const unsigned buttons[] = {0, 16, 16, 0, 0};
+    const unsigned overlap[] = {0, 219, 219, 0, 0};
+    const unsigned samples[] = {1222, 1602, 1600, 1602, 1602};
+    lf_profile profile = {.struct_size = sizeof(profile)};
+    CHECK(lf_get_profile(diagnostic, original_configuration, &profile) == LF_OK);
+    CHECK(strcmp(profile.effective_configuration_id, original_configuration) == 0);
+    CHECK(profile.max_content_bytes == 16 + FIRMWARE + CART);
+    CHECK(profile.frame_rate_numerator == 6144000 && profile.frame_rate_denominator == 102485);
+    CHECK(profile.video_width == WIDTH && profile.video_height == HEIGHT);
+    CHECK(profile.audio_rate_numerator == 48000 && profile.audio_rate_denominator == 1);
+    CHECK(profile.max_work_units == 1 && profile.audio_channels == 2);
+    size_t firmware_size = 0, cart_size = 0, size = 0;
+    uint8_t *firmware = read_cart(firmware_path, FIRMWARE + 1, &firmware_size);
+    uint8_t *cart = read_cart(cart_path, CART + 1, &cart_size);
+    CHECK(firmware && cart && firmware_size == FIRMWARE && cart_size == CART);
+    uint8_t *bytes = build(firmware, firmware_size, cart, cart_size, &size);
+    lf_create_options options = {sizeof(options), NULL, NULL, NULL};
+    lf_instance *instance = NULL;
+    CHECK(lf_create(diagnostic, &options, &instance) == LF_OK);
+    CHECK(load(instance, bytes, size, original_configuration) == LF_OK);
+
+    static uint8_t video[HEIGHT * STRIDE];
+    static int16_t audio[AUDIO];
+    lf_run_request request = {sizeof(request), 1, video, sizeof(video) - 1, STRIDE, audio, AUDIO};
+    uint64_t hash = UINT64_C(14695981039346656037);
+    for (unsigned i = 0; i < sizeof(buttons) / sizeof(buttons[0]); ++i) {
+        lf_input input = {.struct_size = sizeof(input), .buttons = buttons[i]};
+        lf_run_result result = {.struct_size = sizeof(result)};
+        CHECK(lf_set_input(instance, &input) == LF_OK);
+        CHECK(lf_advance(instance, &request, &result) == LF_OK);
+        CHECK(result.video_valid && result.audio_valid && result.actual_units == 1);
+        CHECK(result.cumulative_units == i + 1 && result.sampled_buttons == buttons[i]);
+        CHECK(result.audio_produced_samples == samples[i]);
+        for (unsigned channel = 0; channel < 3; ++channel) {
+            CHECK(video[32 * STRIDE + 32 * 3 + channel] == overlap[i]);
+            CHECK(video[32 * STRIDE + 48 * 3 + channel] == 146);
+            CHECK(video[channel] == 255);
+        }
+        check_original_tone(audio, samples[i] / 2, i);
+        check_original_tone(audio + 1, samples[i] / 2, i);
+        hash = gs_fingerprint(hash, video, STRIDE, audio, samples[i]);
+        if (i == 0) {
+            /* Wrong-model and malformed inputs must preserve the active run. */
+            CHECK(load(instance, bytes, size, package) == LF_UNSUPPORTED);
+            CHECK(load(instance, cart, cart_size, NULL) == LF_UNSUPPORTED);
+            CHECK(load(instance, bytes, size - 1, original_configuration) == LF_INVALID_ARGUMENT);
+            bytes[16 + FIRMWARE + 6] = 2;
+            CHECK(load(instance, bytes, size, original_configuration) == LF_UNSUPPORTED);
+            bytes[16 + FIRMWARE + 6] = 1;
+        }
+    }
+    CHECK(lf_destroy(&instance) == LF_OK);
+    free(bytes);
+    free(cart);
+    free(firmware);
+    printf("original: digest=%016" PRIx64 "\n", hash);
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 4 && strcmp(argv[1], "--original") == 0) {
+        original(argv[2], argv[3]);
+        return 0;
+    }
     CHECK(argc == 3 || argc == 5);
     lf_profile profile = {.struct_size = sizeof(profile)};
     CHECK(lf_get_profile(diagnostic, package, &profile) == LF_OK);

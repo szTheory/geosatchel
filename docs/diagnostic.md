@@ -81,8 +81,46 @@ with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
   nothing, and an accepted one restores the console, swaps in the flash and
   powers on so the firmware starts the cartridge without first-time setup.
   The host owns where the bytes are written and should replace them
-  atomically. The authored-reset configuration has no media support. Neither
-  configuration offers snapshots.
+  atomically. Media copy and import are available for the Color boot
+  package. The SDK diagnostic configurations offer bounded frames.
+
+## Original Pocket authored diagnostic
+
+Select the K1GE model with `gs_load_original_diagnostic` or the runner's
+`--original-firmware` option. The loader accepts a 64 KiB authored firmware
+with the `GSK1` version 1 marker and a 4 Mbit `GSDI` version 1 cartridge
+marked for Original Pocket. It checks the firmware reset vector and
+cartridge geometry before copying the pair. The Color routes refuse the
+Original Pocket diagnostic.
+
+Build with the default test fixtures enabled and run:
+
+```sh
+cmake -S . -B build
+cmake --build build
+build/geosatchel-diagnostic --original-firmware \
+  build/fixtures/original-diagnostic.bios build/fixtures/original-diagnostic.ngp
+```
+
+The cartridge checks that the firmware reached it through the reset vector.
+At (32, 32), the first frame shows the plane's reset palette level 7
+(black). Holding A moves a sprite at level 1 (`#dbdbdb`) in front of the
+plane, and releasing A restores the black pixel. A second tile at (48, 32)
+stays at level 3 (`#929292`). The renderer maps K1GE's eight shade levels
+to RGB24. SNK specifies the reset palette and a 515-clock line, 199-line
+frame, and 152 visible lines. The native runner ends the first call after
+78,280 ticks and subsequent calls each advance by 102,485 ticks. The first
+frame is silent and the VBlank handler starts a 500 Hz tone via the Z80.
+[SNK K1GE reference](https://neogeopocket.es/articles/desarrollo-docs/k1ge-technical-reference/) ·
+[SNK register table](https://neogeopocket.es/articles/desarrollo-docs/k2ge-resolution/)
+
+For libfuturo use profile `geosatchel-ngpc-diagnostic-v1` and configuration
+`ngp-authored-diagnostic` with the same version 1 `GSPK` envelope and authored
+pair. This configuration exposes input, video, audio and frame stepping.
+`tools/check.sh` checks the native ticks and compares full RGB24 and stereo
+PCM fingerprints from the native runner, source SDK consumer and an
+independent build of the consumer against the relocated installed SDK.
+The qualified route covers the generated firmware and cartridge.
 
 ## libretro diagnostic
 

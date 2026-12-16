@@ -1,5 +1,20 @@
 #include "pocket.h"
 
+typedef enum { K2GE_NATIVE, K2GE_COMPATIBILITY, K1GE } palette_mode;
+
+void gs_video_reset(gs_machine *machine)
+{
+    uint8_t *vram = machine->run.video;
+    vram[4] = 255;
+    vram[5] = 255;
+    if (!machine->original_pocket)
+        return;
+    for (unsigned table = 0x100; table < 0x118; table += 4)
+        for (unsigned pixel = 1; pixel <= 3; ++pixel)
+            vram[table + pixel] = 7;
+    vram[0x118] = 7;
+}
+
 static unsigned word(const uint8_t *vram, unsigned offset)
 {
     return vram[offset] | (unsigned)vram[offset + 1] << 8;
@@ -15,16 +30,18 @@ static unsigned tile_pixel(const uint8_t *vram, unsigned attribute, unsigned x, 
     return (row >> (14 - x * 2)) & 3;
 }
 
-static unsigned compatibility_color(const uint8_t *vram, unsigned group,
-                                    unsigned attribute, unsigned pixel)
+static unsigned indexed_color(const uint8_t *vram, palette_mode mode, unsigned group,
+                              unsigned attribute, unsigned pixel)
 {
-    /* Each layer has two four-entry lookup tables and two eight-color palettes. */
+    /* Each layer has two four-entry lookup tables. K2GE compatibility
+       mode uses the level as an index into its corresponding RGB palette. */
     unsigned table = group * 8 + ((attribute & 0x2000) ? 4u : 0u);
-    return 0xc0 + 2 * table + (vram[0x100 + table + pixel] & 7u);
+    unsigned level = vram[0x100 + table + pixel] & 7u;
+    return mode == K1GE ? level : 0xc0 + 2 * table + level;
 }
 
 static void plane(const uint8_t *vram, unsigned *colors, unsigned layer, unsigned line,
-                  bool compatibility)
+                  palette_mode mode)
 {
     unsigned y = (vram[0x33 + layer * 2] + line) & 255;
     unsigned map = 0x1000 + 0x800 * layer + 64 * (y / 8);
@@ -33,13 +50,14 @@ static void plane(const uint8_t *vram, unsigned *colors, unsigned layer, unsigne
         unsigned attribute = word(vram, map + 2 * (sx / 8));
         unsigned pixel = tile_pixel(vram, attribute, sx & 7, y & 7);
         if (pixel)
-            colors[x] = compatibility ? compatibility_color(vram, layer + 1, attribute, pixel) :
-                        0x40 + 0x40 * layer + ((attribute >> 9) & 15) * 4 + pixel;
+            colors[x] = mode == K2GE_NATIVE ?
+                        0x40 + 0x40 * layer + ((attribute >> 9) & 15) * 4 + pixel :
+                        indexed_color(vram, mode, layer + 1, attribute, pixel);
     }
 }
 
 static void sprites(const uint8_t *vram, unsigned *colors, unsigned priority, unsigned line,
-                    bool compatibility)
+                    palette_mode mode)
 {
     uint8_t x = 0, y = 0;
     unsigned coordinates[64];
@@ -60,8 +78,8 @@ static void sprites(const uint8_t *vram, unsigned *colors, unsigned priority, un
             unsigned sx = (coordinates[i] + dx) & 255;
             unsigned pixel = tile_pixel(vram, attribute, dx, dy);
             if (sx < GS_WIDTH && pixel)
-                colors[sx] = compatibility ? compatibility_color(vram, 0, attribute, pixel) :
-                             (vram[0xc00 + i] & 15u) * 4 + pixel;
+                colors[sx] = mode == K2GE_NATIVE ? (vram[0xc00 + i] & 15u) * 4 + pixel :
+                             indexed_color(vram, mode, 0, attribute, pixel);
         }
     }
 }
@@ -70,25 +88,32 @@ void gs_draw_line(gs_machine *machine, unsigned line)
 {
     const uint8_t *vram = machine->run.video;
     unsigned colors[GS_WIDTH];
-    unsigned background = 0xf0u;
+    palette_mode mode = machine->original_pocket ? K1GE :
+                        (vram[0x7e2] & 0x80) ? K2GE_COMPATIBILITY : K2GE_NATIVE;
+    unsigned background = mode == K1GE ? 0 : 0xf0u;
     if ((vram[0x118] & 0xc0) == 0x80)
         background += vram[0x118] & 7u;
     for (unsigned x = 0; x < GS_WIDTH; ++x)
         colors[x] = background;
     unsigned front = (vram[0x30] & 0x80) ? 1u : 0u;
-    bool compatibility = (vram[0x7e2] & 0x80) != 0;
-    sprites(vram, colors, 1, line, compatibility);
-    plane(vram, colors, front ^ 1u, line, compatibility);
-    sprites(vram, colors, 2, line, compatibility);
-    plane(vram, colors, front, line, compatibility);
-    sprites(vram, colors, 3, line, compatibility);
+    sprites(vram, colors, 1, line, mode);
+    plane(vram, colors, front ^ 1u, line, mode);
+    sprites(vram, colors, 2, line, mode);
+    plane(vram, colors, front, line, mode);
+    sprites(vram, colors, 3, line, mode);
 
     uint8_t *rgb = machine->run.pixels + 3 * line * GS_WIDTH;
     for (unsigned x = 0; x < GS_WIDTH; ++x) {
         unsigned color = colors[x];
         if (line < vram[3] || line >= (unsigned)vram[3] + vram[5] ||
             x < vram[2] || x >= (unsigned)vram[2] + vram[4])
-            color = 0xf8u + (vram[0x12] & 7u);
+            color = (mode == K1GE ? 0 : 0xf8u) + (vram[0x12] & 7u);
+        if (mode == K1GE) {
+            unsigned brightness = vram[0x12] & 0x80 ? color : 7u - color;
+            uint8_t gray = (uint8_t)((brightness * 255u + 3) / 7u);
+            rgb[3 * x] = rgb[3 * x + 1] = rgb[3 * x + 2] = gray;
+            continue;
+        }
         unsigned packed = word(vram, 0x200 + 2 * color);
         for (unsigned channel = 0; channel < 3; ++channel)
             rgb[3 * x + channel] = (uint8_t)(((packed >> (4 * channel)) & 15) * 17);

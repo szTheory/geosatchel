@@ -17,7 +17,23 @@ package_native=$("$work/build/gs-package-native" "$work/build/fixtures/geosatche
     "$work/build/fixtures/boot-witness.ngc")
 package_source=$("$work/build/sdk/consumer/gs-sdk-package" "$work/build/fixtures/geosatchel-boot.bios" \
     "$work/build/fixtures/boot-witness.ngc")
+original_bios="$work/build/fixtures/original-diagnostic.bios"
+original_cart="$work/build/fixtures/original-diagnostic.ngp"
+original_native=$("$work/build/geosatchel-diagnostic" --original-firmware "$original_bios" "$original_cart")
+original_source=$("$work/build/sdk/consumer/gs-sdk-package" --original "$original_bios" "$original_cart")
+test "$(printf '%s\n' "$original_native" | sed '/^original: digest=/d')" = 'frame=1 ticks=78280 overlap=#000000 audio_frames=611
+frame=2 ticks=180765 overlap=#dbdbdb audio_frames=801
+frame=3 ticks=283250 overlap=#dbdbdb audio_frames=800
+frame=4 ticks=385735 overlap=#000000 audio_frames=801
+frame=5 ticks=488220 overlap=#000000 audio_frames=801'
+if "$work/build/geosatchel-diagnostic" --firmware "$work/build/fixtures/geosatchel-boot.bios" \
+    "$original_cart" >"$work/wrong-profile.log" 2>&1; then
+    printf '%s\n' 'Color unexpectedly accepted the Original Pocket diagnostic.' >&2
+    exit 1
+fi
+grep -F 'Diagnostic media do not match the selected profile' "$work/wrong-profile.log"
 
+cp "$original_bios" "$original_cart" "$work/"
 cp "$work/build/fixtures/color-diagnostic.ngc" "$work/diagnostic.ngc"
 cp "$work/build/fixtures/geosatchel-boot.bios" "$work/boot.bios"
 cp "$work/build/fixtures/boot-witness.ngc" "$work/witness.ngc"
@@ -39,6 +55,11 @@ package_installed=$("$work/consumer-build/gs-sdk-package" "$work/boot.bios" "$wo
 printf '%s\n' "$package_native" "source $package_source" "installed $package_installed"
 test "${package_native#*digest=}" = "${package_source#*digest=}"
 test "$package_source" = "$package_installed"
+original_installed=$("$work/consumer-build/gs-sdk-package" --original \
+    "$work/original-diagnostic.bios" "$work/original-diagnostic.ngp")
+printf '%s\n' "$original_native" "source $original_source" "installed $original_installed"
+test "${original_native#*digest=}" = "${original_source#*digest=}"
+test "$original_source" = "$original_installed"
 
 cmake -S "$root" -B "$work/mutation" -DCMAKE_BUILD_TYPE=Release -DGS_TEST_VBLANK_MUTATION=ON
 cmake --build "$work/mutation" --parallel --target gs-native-test

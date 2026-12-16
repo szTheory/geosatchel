@@ -33,6 +33,8 @@ if(BUILD_TESTING)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
     set(diag_cart "${fixture_dir}/color-diagnostic.ngc")
+    set(original_rom "${fixture_dir}/original-diagnostic.bios")
+    set(original_cart "${fixture_dir}/original-diagnostic.ngp")
     set(flash_cart "${fixture_dir}/flash-witness.ngc")
     set(boot_rom "${fixture_dir}/geosatchel-boot.bios")
     set(boot_cart "${fixture_dir}/boot-witness.ngc")
@@ -41,10 +43,12 @@ if(BUILD_TESTING)
     set(progress_16mbit_cart "${fixture_dir}/progress-16mbit-witness.ngc")
     set(progress_32mbit_cart "${fixture_dir}/progress-32mbit-witness.ngc")
     add_custom_command(OUTPUT "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
+        "${original_rom}" "${original_cart}"
         "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}"
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-fixtures.py" "${fixture_dir}"
         DEPENDS tests/make-fixtures.py VERBATIM)
     add_custom_target(gs-fixtures ALL DEPENDS "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
+        "${original_rom}" "${original_cart}"
         "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}")
     add_executable(gs-native-test tests/native.c)
     target_include_directories(gs-native-test PRIVATE src sdk/consumer)
@@ -53,6 +57,8 @@ if(BUILD_TESTING)
     add_dependencies(gs-native-test gs-fixtures)
     add_test(NAME native COMMAND gs-native-test "${diag_cart}" "${flash_cart}")
     add_test(NAME diagnostic COMMAND geosatchel-diagnostic "${diag_cart}")
+    add_test(NAME original-runner COMMAND geosatchel-diagnostic --original-firmware
+        "${original_rom}" "${original_cart}")
     add_executable(gs-boot-test tests/boot.c)
     target_include_directories(gs-boot-test PRIVATE src sdk/consumer)
     target_link_libraries(gs-boot-test PRIVATE geosatchel)

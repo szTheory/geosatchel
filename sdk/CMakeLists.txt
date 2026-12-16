@@ -63,6 +63,7 @@ if(BUILD_TESTING)
     add_test(NAME sdk-source COMMAND gs-sdk-consumer "${diag_cart}")
     add_dependencies(gs-sdk-package gs-fixtures)
     add_test(NAME sdk-package COMMAND gs-sdk-package "${boot_rom}" "${boot_cart}")
+    add_test(NAME sdk-original COMMAND gs-sdk-package --original "${original_rom}" "${original_cart}")
     add_test(NAME sdk-package-media COMMAND gs-sdk-package "${boot_rom}" "${boot_cart}"
         "${progress_cart}" 0x78100)
 endif()

@@ -11,9 +11,9 @@ def store(address, value):
     return bytes((0xF1 if len(operands) == 2 else 0xF2,)) + operands + bytes((0x00, value))
 
 
-def diagnostic(entry=0x40, startup=b"", before_irq=b""):
+def diagnostic(entry=0x40, startup=b"", before_irq=b"", original=False):
     cart = bytearray(b"\xff" * (512 * 1024))
-    cart[:7] = b"GSDI\x01\x01\x01"
+    cart[:7] = b"GSDI" + bytes((1, 2 if original else 1, 1))
     main = bytearray(startup)
     main += bytes.fromhex("47 00 70 00 00")  # LD XSP, $7000
     z80_boot = bytes.fromhex("31 00 10 76 c3 03 00")  # LD SP,$1000; HALT; JP back
@@ -29,13 +29,18 @@ def diagnostic(entry=0x40, startup=b"", before_irq=b""):
     # and on plane 2 at (48,32). A priority-2 sprite overlaps plane 1.
     for row in range(16):
         main += store(0xA010 + row, 0x55)
-    for address, value in (
+    scene = (
         (0x9108, 1), (0x990C, 1),
         (0x8800, 1), (0x8801, 0x10), (0x8802, 32), (0x8803, 32),
+    )
+    palette = ((0x8101, 1), (0x8111, 3)) if original else (
         (0x8202, 0xF0), (0x8282, 0x0F), (0x8303, 0x0F),
         (0x87F0, 0xAA), (0x87E2, 0x00),
+    )
+    timing_and_sound = (
         (0xB8, 0x55), (0xB9, 0x55), (0x8000, 0x80), (0x71, 4),
-    ):
+    )
+    for address, value in scene + palette + timing_and_sound:
         main += store(address, value)
     main += bytes.fromhex("06 00 05 68 fd")  # EI 0; HALT; JR T,HALT
     assert entry + len(main) <= 0x200 or entry >= 0x300
@@ -49,6 +54,19 @@ def diagnostic(entry=0x40, startup=b"", before_irq=b""):
     irq += store(0xBC, 0x80) + store(0xBA, 0) + bytes((0x07,))
     cart[0x200:0x200 + len(irq)] = irq
     return cart
+
+
+def original_pair():
+    # The cart traps if it did not see the marker written by the reset program.
+    check_boot = bytes.fromhex("c1 00 40 21 c9 cc 80 6e 01 01")
+    cart = diagnostic(startup=check_boot, original=True)
+    firmware = bytearray(b"\xff" * 0x10000)
+    firmware[:5] = b"GSK1\x01"
+    startup = store(0x4000, 0x80) + bytes.fromhex("1b 40 00 20")  # JP $200040
+    firmware[0x100:0x100 + len(startup)] = startup
+    firmware[0xff00:0xff03] = bytes.fromhex("00 01 ff")
+    firmware[0xff2c:0xff2f] = bytes.fromhex("00 02 20")
+    return firmware, cart
 
 
 def flash():
@@ -193,6 +211,9 @@ if __name__ == "__main__":
     (root := Path(sys.argv[1])).mkdir(parents=True, exist_ok=True)
     (root / "color-diagnostic.ngc").write_bytes(diagnostic())
     (root / "flash-witness.ngc").write_bytes(flash())
+    original_bios, original_cart = original_pair()
+    (root / "original-diagnostic.bios").write_bytes(original_bios)
+    (root / "original-diagnostic.ngp").write_bytes(original_cart)
     bios, cart = boot_pair()
     (root / "geosatchel-boot.bios").write_bytes(bios)
     (root / "boot-witness.ngc").write_bytes(cart)

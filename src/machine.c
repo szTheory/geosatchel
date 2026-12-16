@@ -34,32 +34,69 @@ void gs_destroy(gs_machine *machine)
     free(machine);
 }
 
-static gs_status load(gs_machine *machine, const uint8_t *firmware, const uint8_t *cart, size_t bytes)
+static const uint8_t diagnostic_signature[] = {'G', 'S', 'D', 'I', 1};
+static const uint8_t original_firmware_signature[] = {'G', 'S', 'K', '1', 1};
+enum { COLOR_DIAGNOSTIC = 1, ORIGINAL_DIAGNOSTIC = 2 };
+
+static gs_status load(gs_machine *machine, const uint8_t *firmware, const uint8_t *cart,
+                      size_t bytes, bool original_pocket)
 {
     memcpy(machine->firmware, firmware, GS_FIRMWARE_BYTES);
     memcpy(machine->cart, cart, bytes);
     machine->cart_bytes = bytes;
+    machine->original_pocket = original_pocket;
     machine->flash_changed = false;
     return gs_reset(machine);
 }
 
-gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes)
+static gs_status check_diagnostic(const uint8_t *image, size_t bytes, unsigned profile)
 {
-    static const unsigned char signature[] = {'G', 'S', 'D', 'I', 1};
-    const uint8_t *image = cart;
-    if (!machine || !image)
-        return GS_INVALID_ARGUMENT;
-    if (bytes < sizeof(signature) + 2)
+    size_t header = sizeof(diagnostic_signature);
+    if (bytes < header + 2)
         return GS_TRUNCATED_CART;
-    if (memcmp(image, signature, sizeof(signature)) != 0)
+    if (memcmp(image, diagnostic_signature, header) != 0)
         return GS_MALFORMED_CART;
-    if (image[sizeof(signature)] != 1)
+    if (image[header] != profile)
         return GS_WRONG_PROFILE;
-    if (image[sizeof(signature) + 1] != 1 || bytes > GS_CART_BYTES)
+    if (image[header + 1] != 1 || bytes > GS_CART_BYTES)
         return GS_UNSUPPORTED_GEOMETRY;
     if (bytes < GS_CART_BYTES)
         return GS_TRUNCATED_CART;
-    return load(machine, diagnostic_firmware, image, bytes);
+    return GS_OK;
+}
+
+gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes)
+{
+    if (!machine || !cart)
+        return GS_INVALID_ARGUMENT;
+    gs_status status = check_diagnostic(cart, bytes, COLOR_DIAGNOSTIC);
+    return status == GS_OK ? load(machine, diagnostic_firmware, cart, bytes, false) : status;
+}
+
+static bool authored_original_firmware(const uint8_t *firmware)
+{
+    return memcmp(firmware, original_firmware_signature, sizeof(original_firmware_signature)) == 0;
+}
+
+static bool valid_firmware_vector(const uint8_t *firmware)
+{
+    return firmware[0xff02] == 0xff && firmware[0xff01] < 0xff;
+}
+
+gs_status gs_load_original_diagnostic(gs_machine *machine, const void *firmware,
+                                      size_t firmware_bytes, const void *cart, size_t cart_bytes)
+{
+    const uint8_t *rom = firmware;
+    if (!machine || !cart)
+        return GS_INVALID_ARGUMENT;
+    if (!rom || !firmware_bytes)
+        return GS_NO_FIRMWARE;
+    if (firmware_bytes != GS_FIRMWARE_BYTES || !valid_firmware_vector(rom))
+        return GS_MALFORMED_FIRMWARE;
+    if (!authored_original_firmware(rom))
+        return GS_WRONG_PROFILE;
+    gs_status status = check_diagnostic(cart, cart_bytes, ORIGINAL_DIAGNOSTIC);
+    return status == GS_OK ? load(machine, rom, cart, cart_bytes, true) : status;
 }
 
 gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmware_bytes,
@@ -71,16 +108,18 @@ gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmwa
         return GS_INVALID_ARGUMENT;
     if (!rom || !firmware_bytes)
         return GS_NO_FIRMWARE;
-    if (firmware_bytes != GS_FIRMWARE_BYTES || rom[0xff02] != 0xff)
+    if (firmware_bytes != GS_FIRMWARE_BYTES || !valid_firmware_vector(rom))
         return GS_MALFORMED_FIRMWARE;
-    unsigned reset = rom[0xff00] | (unsigned)rom[0xff01] << 8;
-    if (reset >= 0xff00)
-        return GS_MALFORMED_FIRMWARE;
+    if (authored_original_firmware(rom))
+        return GS_WRONG_PROFILE;
     if (cart_bytes < GS_CART_BYTES)
         return GS_TRUNCATED_CART;
     if (cart_bytes != GS_CART_BYTES && cart_bytes != GS_CART_8MBIT_BYTES &&
         cart_bytes != GS_CART_16MBIT_BYTES && cart_bytes != GS_CART_32MBIT_BYTES)
         return GS_UNSUPPORTED_GEOMETRY;
+    if (memcmp(image, diagnostic_signature, sizeof(diagnostic_signature)) == 0 &&
+        image[sizeof(diagnostic_signature)] == ORIGINAL_DIAGNOSTIC)
+        return GS_WRONG_PROFILE;
 
     uint32_t entry = image[0x1c] | (uint32_t)image[0x1d] << 8 |
                      (uint32_t)image[0x1e] << 16 | (uint32_t)image[0x1f] << 24;
@@ -91,7 +130,7 @@ gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmwa
        firmware runs in the video chip's compatibility mode. */
     if (image[0x23] != 0x10 && image[0x23] != 0x00)
         return GS_MALFORMED_CART;
-    return load(machine, rom, image, cart_bytes);
+    return load(machine, rom, image, cart_bytes, false);
 }
 
 gs_status gs_reset(gs_machine *machine)
@@ -108,8 +147,7 @@ gs_status gs_reset(gs_machine *machine)
     machine->run.main.sp = 0x100;
     machine->run.main.sr = 0xf800;
     machine->run.trace.reset_pc = machine->run.main.pc;
-    machine->run.video[4] = 255;
-    machine->run.video[5] = 255;
+    gs_video_reset(machine);
     gs_psg_reset(machine);
     return GS_OK;
 }

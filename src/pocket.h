@@ -47,6 +47,7 @@ struct gs_machine {
     uint8_t cart[GS_CART_MAX_BYTES];
     uint8_t firmware[GS_FIRMWARE_BYTES];
     size_t cart_bytes;
+    bool original_pocket;
     bool flash_changed;
     unsigned flash_state[2]; /* one per chip */
     struct {
@@ -86,6 +87,7 @@ void gs_sound_port_write(gs_machine *machine);
 void gs_clock_tick(gs_machine *machine);
 void gs_console_settings(const gs_machine *machine, uint8_t settings[GS_CONSOLE_SETTINGS_BYTES]);
 void gs_draw_line(gs_machine *machine, unsigned line);
+void gs_video_reset(gs_machine *machine);
 void gs_psg_reset(gs_machine *machine);
 void gs_psg_write(gs_machine *machine, unsigned side, uint8_t data);
 void gs_psg_step(gs_machine *machine);

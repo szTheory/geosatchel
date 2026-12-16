@@ -9,6 +9,7 @@ typedef struct lf_geosatchel_state lf_geosatchel_state;
 
 #define LF_GEOSATCHEL_PROFILE "geosatchel-ngpc-diagnostic-v1"
 #define LF_GEOSATCHEL_PACKAGE_CONFIGURATION "ngpc-package-boot"
+#define LF_GEOSATCHEL_ORIGINAL_CONFIGURATION "ngp-authored-diagnostic"
 
 lf_status lf_geosatchel_profile(const char *configuration, lf_profile *out);
 lf_status lf_geosatchel_create(lf_allocate_fn allocate, lf_deallocate_fn deallocate,

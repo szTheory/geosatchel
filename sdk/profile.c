@@ -5,12 +5,14 @@
 
 static const char configuration_id[] = "ngpc-authored-reset";
 static const char package_id[] = LF_GEOSATCHEL_PACKAGE_CONFIGURATION;
+static const char original_id[] = LF_GEOSATCHEL_ORIGINAL_CONFIGURATION;
 static const char media_identity[] = "geosatchel-ngpc-save-v1";
 /* A boot package is "GSPK", version, firmware bytes and cartridge bytes as
    little-endian 32-bit words, then the firmware, then the cartridge. */
 enum {
     RGB_STRIDE = GS_WIDTH * 3, STEREO_SAMPLES = GS_MAX_AUDIO_FRAMES * 2,
     PACKAGE_HEADER = 16, PACKAGE_VERSION = 1,
+    ORIGINAL_PACKAGE_BYTES = PACKAGE_HEADER + GS_FIRMWARE_BYTES + GS_CART_BYTES,
     PACKAGE_MAX_BYTES = PACKAGE_HEADER + GS_FIRMWARE_BYTES + GS_CART_MAX_BYTES,
     /* "GSSV", version, flags (bit 0: console state valid), flash bytes. */
     MEDIA_HEADER = 16, MEDIA_VERSION = 1, MEDIA_CONSOLE_VALID = 1
@@ -28,15 +30,22 @@ struct lf_geosatchel_state {
     gs_machine machine;
 };
 
-static bool valid_configuration(const char *configuration)
+static const char *configuration_for(const char *configuration)
 {
-    return configuration == NULL || strcmp(configuration, configuration_id) == 0 ||
-           strcmp(configuration, package_id) == 0;
+    if (!configuration || strcmp(configuration, configuration_id) == 0)
+        return configuration_id;
+    if (strcmp(configuration, package_id) == 0)
+        return package_id;
+    if (strcmp(configuration, original_id) == 0)
+        return original_id;
+    return NULL;
 }
 
-static bool is_package(const char *configuration)
+static size_t max_content_bytes(const char *configuration)
 {
-    return configuration && strcmp(configuration, package_id) == 0;
+    if (configuration == original_id)
+        return ORIGINAL_PACKAGE_BYTES;
+    return configuration == package_id ? PACKAGE_MAX_BYTES : GS_CART_BYTES;
 }
 
 static uint32_t word(const uint8_t *bytes)
@@ -47,13 +56,14 @@ static uint32_t word(const uint8_t *bytes)
 
 lf_status lf_geosatchel_profile(const char *configuration, lf_profile *out)
 {
-    if (!valid_configuration(configuration))
+    const char *effective = configuration_for(configuration);
+    if (!effective)
         return LF_UNSUPPORTED;
-    bool package = is_package(configuration);
     *out = (lf_profile){
         .struct_size = sizeof(*out), .profile_id = LF_GEOSATCHEL_PROFILE,
         .core_id = "geosatchel", .build_id = GS_LIBFUTURO_BUILD_ID,
-        .api_revision = 1, .behavior_revision = package ? 2 : 1, .input_mask = GS_BUTTONS & ~GS_POWER,
+        .api_revision = 1, .behavior_revision = effective == package_id ? 2 : 1,
+        .input_mask = GS_BUTTONS & ~GS_POWER,
         .max_work_units = 1, .max_guest_units = 1, .atomic_quantum_units = 1,
         .time_unit = LF_TIME_FRAME, .input_sampling = LF_INPUT_AT_ADVANCE_START,
         .video_format = LF_VIDEO_RGB24, .video_width = GS_WIDTH,
@@ -63,8 +73,8 @@ lf_status lf_geosatchel_profile(const char *configuration, lf_profile *out)
         .audio_rate_numerator = GS_AUDIO_RATE, .audio_rate_denominator = 1,
         .audio_channels = 2, .max_audio_samples_per_call = STEREO_SAMPLES,
         .media_extent_bytes = 0, /* the loaded cartridge sets it */
-        .max_content_bytes = package ? PACKAGE_MAX_BYTES : GS_CART_BYTES,
-        .effective_configuration_id = package ? package_id : configuration_id,
+        .max_content_bytes = max_content_bytes(effective),
+        .effective_configuration_id = effective,
         .frame_rate_numerator = GS_CLOCK, .frame_rate_denominator = GS_FRAME_TICKS
     };
     return LF_OK;
@@ -104,13 +114,14 @@ lf_status lf_geosatchel_load(lf_geosatchel_state *state, const lf_load_request *
     if (!request || request->struct_size != sizeof(*request) ||
         !request->content_data || !request->content_size_bytes)
         return LF_INVALID_ARGUMENT;
-    if (!valid_configuration(request->configuration_id))
+    const char *effective = configuration_for(request->configuration_id);
+    if (!effective)
         return LF_UNSUPPORTED;
-    bool package = is_package(request->configuration_id);
-    if (request->content_size_bytes > (package ? PACKAGE_MAX_BYTES : GS_CART_BYTES))
+    bool color_package = effective == package_id;
+    if (request->content_size_bytes > max_content_bytes(effective))
         return LF_LIMIT_EXCEEDED;
     gs_status status;
-    if (package) {
+    if (effective != configuration_id) {
         const uint8_t *bytes = request->content_data;
         size_t size = request->content_size_bytes;
         if (size < PACKAGE_HEADER || memcmp(bytes, "GSPK", 4) != 0 ||
@@ -120,9 +131,12 @@ lf_status lf_geosatchel_load(lf_geosatchel_state *state, const lf_load_request *
         if (firmware != GS_FIRMWARE_BYTES || cart > GS_CART_MAX_BYTES ||
             size != PACKAGE_HEADER + firmware + cart)
             return LF_INVALID_ARGUMENT;
-        status = gs_load_color(&state->machine, bytes + PACKAGE_HEADER, firmware,
-                               bytes + PACKAGE_HEADER + firmware, cart);
-        if (status == GS_OK) {
+        const uint8_t *rom = bytes + PACKAGE_HEADER;
+        const uint8_t *image = rom + firmware;
+        status = color_package ? gs_load_color(&state->machine, rom, firmware, image, cart) :
+                                gs_load_original_diagnostic(&state->machine, rom, firmware,
+                                                            image, cart);
+        if (status == GS_OK && color_package) {
             /* The host has no clock or Power button here: start at a fixed
                date and switch on, as the libretro route does at launch. */
             gs_clock clock = {1999, 1, 1, 0, 0, 0};
@@ -135,14 +149,14 @@ lf_status lf_geosatchel_load(lf_geosatchel_state *state, const lf_load_request *
     }
     if (status != GS_OK)
         return LF_UNSUPPORTED;
-    state->package = package;
+    state->package = color_package;
     state->generation = 0;
     state->loaded = true;
     state->frames = 0;
     state->buttons = 0;
     out->loaded = 1;
     out->content_size_bytes = request->content_size_bytes;
-    out->effective_configuration_id = package ? package_id : configuration_id;
+    out->effective_configuration_id = effective;
     return LF_OK;
 }
 
@@ -213,7 +227,7 @@ lf_status lf_geosatchel_run(lf_geosatchel_state *state, const lf_run_request *re
 
 bool lf_geosatchel_media_supported(const char *configuration)
 {
-    return is_package(configuration);
+    return configuration_for(configuration) == package_id;
 }
 
 static size_t media_extent(const lf_geosatchel_state *state)

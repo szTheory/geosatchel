@@ -68,6 +68,10 @@ gs_status gs_load_diagnostic(gs_machine *machine, const void *cart, size_t bytes
    Color cartridge image. A failed load preserves the previous session. */
 gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmware_bytes,
                         const void *cart, size_t cart_bytes);
+/* Copies the authored Original Pocket firmware and 4 Mbit diagnostic cartridge.
+   A failed load preserves the previous session. */
+gs_status gs_load_original_diagnostic(gs_machine *machine, const void *firmware,
+                                      size_t firmware_bytes, const void *cart, size_t cart_bytes);
 gs_status gs_reset(gs_machine *machine);
 /* Flash is machine-owned. A restored image becomes the clean baseline. */
 const uint8_t *gs_flash_image(const gs_machine *machine, size_t *bytes);
