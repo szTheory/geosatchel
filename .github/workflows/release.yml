@@ -3,7 +3,7 @@ name: Release
 # Publishes a draft prerelease only after Linux, macOS and Windows have passed.
 on:
   push:
-    tags: ['v*']
+    tags: ['v0.1.0-preview.*'] # matches the archive name in tools/package-preview.sh
 
 permissions:
   contents: read
@@ -18,6 +18,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - run: tools/check-public-tree.sh --history HEAD
       - run: tools/check.sh
       - run: mkdir "$RUNNER_TEMP/out" && tools/package-preview.sh . "$GITHUB_SHA" "$RUNNER_TEMP/out"
@@ -42,8 +43,9 @@ jobs:
       - name: Require every platform gate
         env:
           LINUX: ${{ needs.linux.result }}
-          PLATFORMS: ${{ needs.platforms.result }}
-        run: test "$LINUX" = success && test "$PLATFORMS" = success
+          MACOS: ${{ needs.platforms.outputs.macos }}
+          WINDOWS: ${{ needs.platforms.outputs.windows }}
+        run: test "$LINUX" = success && test "$MACOS" = true && test "$WINDOWS" = true
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: preview

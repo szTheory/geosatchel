@@ -33,6 +33,6 @@ never reports blocks the merge.
 
 `Platforms` runs the full gate on macOS and the core tests on Windows, weekly
 when `main` has changed, on manual dispatch, and on pull requests that edit it
-or the release workflow. Pushing a `v*` tag runs `Release`, which creates a
+or the release workflow. Pushing a `v0.1.0-preview.*` tag runs `Release`, which creates a
 draft prerelease only after Linux, macOS and Windows all pass. Publish the
 draft by hand.

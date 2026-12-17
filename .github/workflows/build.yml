@@ -19,3 +19,11 @@ jobs:
           persist-credentials: false
       - name: Build and verify the native and SDK diagnostic
         run: /usr/bin/time -p tools/check.sh
+      - name: Run the tests under AddressSanitizer and UBSan
+        env:
+          CFLAGS: -fsanitize=address,undefined -fno-sanitize-recover=all
+          LDFLAGS: -fsanitize=address,undefined
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/san" -DGS_BUILD_LIBRETRO=ON
+          cmake --build "$RUNNER_TEMP/san" --parallel
+          ctest --test-dir "$RUNNER_TEMP/san" --output-on-failure --no-tests=error

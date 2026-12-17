@@ -8,7 +8,7 @@ trap 'exit 1' HUP INT TERM
 
 cmake -S "$root" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBFUTURO=ON -DGS_BUILD_LIBRETRO=ON
 cmake --build "$work/build" --parallel
-ctest --test-dir "$work/build" --output-on-failure
+ctest --test-dir "$work/build" --output-on-failure --no-tests=error
 
 native=$("$work/build/gs-native-test" "$work/build/fixtures/color-diagnostic.ngc" \
     "$work/build/fixtures/flash-witness.ngc")

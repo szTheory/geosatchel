@@ -31,3 +31,17 @@ if [ -n "$blocked" ]; then
     printf '%s\n' 'Public Git contains a reserved private path (.planning, .local or .gsd).' >&2
     exit 1
 fi
+
+# Tracked text must not name a user's home directory. CI's own runner home is fine.
+if [ "$mode" = --index ]; then
+    set -- --cached -e '/(Users|home)/[a-z][a-z0-9_-]*/'
+else
+    set -- -e '/(Users|home)/[a-z][a-z0-9_-]*/' "$revision"
+fi
+status=0
+named=$(git grep -I -n -E "$@" -- . ':!tools/check-public-tree.sh') || status=$?
+[ "$status" -le 1 ] || exit "$status"
+if printf '%s\n' "$named" | grep -v '/home/runner/' | grep .; then
+    printf '%s\n' 'Public Git names a home directory.' >&2
+    exit 1
+fi

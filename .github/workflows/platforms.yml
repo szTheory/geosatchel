@@ -4,6 +4,11 @@ name: Platforms
 # Do not make these jobs required in branch protection.
 on:
   workflow_call:
+    outputs:
+      macos:
+        value: ${{ jobs.macos.outputs.passed }}
+      windows:
+        value: ${{ jobs.windows.outputs.passed }}
   workflow_dispatch:
   schedule:
     - cron: '17 6 * * 1'
@@ -36,6 +41,8 @@ jobs:
 
   macos:
     needs: changed
+    outputs:
+      passed: ${{ steps.passed.outputs.passed }}
     if: needs.changed.outputs.run == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
@@ -44,10 +51,16 @@ jobs:
         with:
           persist-credentials: false
       - run: tools/check.sh
+      - id: passed
+        shell: bash
+        run: echo passed=true >> "$GITHUB_OUTPUT"
 
-  # The libretro adapter uses POSIX file calls, so Windows covers the core only.
+  # Covers the core and its tests. Flash persistence in the libretro adapter is
+  # POSIX only, and no Windows artifact is published.
   windows:
     needs: changed
+    outputs:
+      passed: ${{ steps.passed.outputs.passed }}
     if: needs.changed.outputs.run == 'true'
     runs-on: windows-latest
     timeout-minutes: 20
@@ -58,3 +71,6 @@ jobs:
       - run: cmake -S . -B build
       - run: cmake --build build --config Release --parallel
       - run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - id: passed
+        shell: bash
+        run: echo passed=true >> "$GITHUB_OUTPUT"
