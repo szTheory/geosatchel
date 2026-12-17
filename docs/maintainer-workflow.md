@@ -23,3 +23,16 @@ Full development and release checks should run from a public-only checkout
 with synthetic or rights-cleared inputs. An owner-local gameplay run is a
 separate manual check and can yield a minimized public regression without
 publishing the original content or log.
+
+## CI and releases
+
+Pull requests run on Linux only: the `diagnostic` and `private-paths` checks.
+Protect `main` by requiring exactly those two. Leave the `Platforms` jobs out,
+because they do not run on ordinary pull requests and a required check that
+never reports blocks the merge.
+
+`Platforms` runs the full gate on macOS and the core tests on Windows, weekly
+when `main` has changed, on manual dispatch, and on pull requests that edit it
+or the release workflow. Pushing a `v*` tag runs `Release`, which creates a
+draft prerelease only after Linux, macOS and Windows all pass. Publish the
+draft by hand.
