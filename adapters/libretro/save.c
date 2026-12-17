@@ -133,6 +133,31 @@ static bool replace_file(const char *path, const char *directory,
     return durable;
 }
 
+bool gs_save_backup(const char *path, const char *directory)
+{
+    static const char suffix[] = ".before-state";
+    if (!path)
+        return true;
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return errno == ENOENT;
+    size_t limit = HEADER_BYTES + GS_CART_MAX_BYTES, length = strlen(path);
+    uint8_t *data = malloc(limit);
+    char *target = malloc(length + sizeof(suffix));
+    size_t bytes = data ? fread(data, 1, limit, file) : 0;
+    bool copied = data && target && !ferror(file);
+    if (fclose(file))
+        copied = false;
+    if (copied) {
+        memcpy(target, path, length);
+        memcpy(target + length, suffix, sizeof(suffix));
+        copied = replace_file(target, directory, data, 0, data, bytes);
+    }
+    free(data);
+    free(target);
+    return copied;
+}
+
 bool gs_save_flush(const gs_save *save, gs_machine *machine)
 {
     if (!save->path || !gs_flash_changed(machine))

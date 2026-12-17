@@ -2,10 +2,13 @@
 #include "geosatchel.h"
 #include "read-cart.h"
 
+#include <dirent.h>
+#include <stdlib.h>
 #include <string.h>
 
 static const char *system_directory, *save_directory;
 static unsigned button;
+static int context;
 static uint32_t pixel = UINT32_MAX;
 
 static bool environment(unsigned cmd, void *value)
@@ -16,6 +19,9 @@ static bool environment(unsigned cmd, void *value)
         return true;
     case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
         *(const char **)value = save_directory;
+        return true;
+    case RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT:
+        *(int *)value = context;
         return true;
     case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
         return *(const enum retro_pixel_format *)value == RETRO_PIXEL_FORMAT_XRGB8888;
@@ -28,6 +34,49 @@ static void video(const void *data, unsigned width, unsigned height, size_t pitc
 {
     if (data && width == 160 && height == 152 && pitch == width * sizeof(pixel))
         memcpy(&pixel, data, sizeof(pixel));
+}
+
+static bool file_ends(const char *suffix)
+{
+    DIR *directory = opendir(save_directory);
+    bool found = false;
+    for (struct dirent *entry; directory && (entry = readdir(directory));) {
+        size_t length = strlen(entry->d_name), tail = strlen(suffix);
+        found |= length > tail && strcmp(entry->d_name + length - tail, suffix) == 0;
+    }
+    if (directory)
+        closedir(directory);
+    return found;
+}
+
+/* "settle": run-ahead writes flash and takes it back; nothing may reach disk
+   until the write has stayed for a while. "secondary": the second run-ahead
+   instance writes nothing. */
+static int states(const char *mode)
+{
+    size_t bytes = retro_serialize_size();
+    void *state = malloc(bytes);
+    bool secondary = strcmp(mode, "secondary") == 0;
+    context = secondary ? RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY :
+                          RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_INSTANCE;
+    int result = !state || !retro_serialize(state, bytes) ? 1 : 0;
+    if (!result && secondary && !retro_unserialize(state, bytes))
+        result = 1;
+    for (unsigned i = 0; !result && i < 4; ++i)
+        retro_run();
+    if (!result && file_ends(".gsf"))
+        result = 1;
+    for (unsigned i = 0; !result && i < 120; ++i)
+        retro_run();
+    if (!result && file_ends(".gsf") == secondary)
+        result = 1;
+    /* A load the player asked for keeps a copy of the save it may replace. */
+    context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+    if (!result && !secondary &&
+        (!retro_unserialize(state, bytes) || !file_ends(".gsf.before-state")))
+        result = 1;
+    free(state);
+    return result;
 }
 
 static int16_t input(unsigned port, unsigned device, unsigned index, unsigned id)
@@ -54,6 +103,11 @@ int main(int argc, char **argv)
     struct retro_game_info game = {.data = cart, .size = size};
     bool loaded = retro_load_game(&game);
     free(cart);
+    if (loaded && (strcmp(argv[5], "settle") == 0 || strcmp(argv[5], "secondary") == 0)) {
+        int result = states(argv[5]);
+        retro_deinit();
+        return result;
+    }
     if (loaded) {
         retro_run();
         retro_run();

@@ -14,6 +14,8 @@ bool gs_save_open(gs_save *save, const char *directory, gs_machine *machine,
                   const uint8_t *cart, size_t size);
 bool gs_save_flush(const gs_save *save, gs_machine *machine);
 void gs_save_close(gs_save *save);
+/* Copies the file to "<path>.before-state". A missing file is not a failure. */
+bool gs_save_backup(const char *path, const char *directory);
 
 /* One powered-off console per save directory, shared by every cartridge and
    tied to the firmware that wrote it. */

@@ -27,6 +27,11 @@ gs_status gs_flash_restore(gs_machine *machine, const void *image, size_t bytes)
     return GS_OK;
 }
 
+uint32_t gs_flash_revision(const gs_machine *machine)
+{
+    return machine ? machine->flash_revision : 0;
+}
+
 bool gs_flash_changed(const gs_machine *machine)
 {
     return machine && machine->flash_changed;
@@ -82,6 +87,7 @@ static void erase(gs_machine *machine, size_t offset)
             continue;
         memset(machine->cart + i, 0xff, last - i);
         machine->flash_changed = true;
+        ++machine->flash_revision;
         break;
     }
 }
@@ -93,8 +99,10 @@ void gs_flash_write(gs_machine *machine, size_t offset, uint8_t value)
     unsigned state = *chip;
     *chip = READ;
     if (state == PROGRAM) {
-        if ((machine->cart[offset] & value) != machine->cart[offset])
+        if ((machine->cart[offset] & value) != machine->cart[offset]) {
             machine->flash_changed = true;
+            ++machine->flash_revision;
+        }
         machine->cart[offset] &= value;
         return;
     }

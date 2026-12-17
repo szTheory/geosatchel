@@ -131,17 +131,44 @@ The pad maps to the console as follows:
 | RetroPad | Pocket | Note |
 | --- | --- | --- |
 | D-pad, A, B | stick, A, B | |
-| Start | Option | registers after 6 frames; a shorter tap arrives on release |
+| Start | Option | passed on at once, like any button |
 | Select | nothing | pressed with Start it suppresses both Option and Power |
 | R3 | Power | change or disable with the core option |
 
-The delay lets the frontend use Start+Select as its quit chord without the
-game seeing either button. A core override can enable that chord:
+Start+Select is free for the frontend's quit chord. While Select is held the
+game sees neither Option nor Power. If Start goes down a few frames before
+Select, the game sees Option until Select joins. A core override can enable
+the chord:
 
 ```
 input_quit_gamepad_combo = "4"       # Start+Select
 quit_press_twice = "false"
 ```
+
+### Save states and run-ahead
+
+The core supports save states. A state holds the whole machine, including
+cartridge flash, and loads only into the same build with the same firmware and
+cartridge. Loading a state that changes flash also rewrites the flash save, so
+loading an old state rolls in-game progress back to it. Before the first load
+of a session the core copies the flash save and console settings to files
+ending in `.before-state`.
+
+Once a frontend uses states, a flash write reaches disk after flash has been
+still for 60 calls, about a second, or when the game is closed. This keeps
+writes made by discarded run-ahead frames off disk.
+
+Games take several frames to react to a button. RetroArch's run-ahead uses
+save states to hide some of them. These override settings remove two frames:
+
+```
+run_ahead_enabled = "true"
+run_ahead_frames = "2"
+run_ahead_secondary_instance = "false"
+```
+
+Each frame of run-ahead runs the machine once more per displayed frame. A value
+larger than a game's own delay makes motion skip, so lower it if that happens.
 
 ### Core options
 
