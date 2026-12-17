@@ -21,6 +21,7 @@ jobs:
       - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - run: tools/check-public-tree.sh --history HEAD
       - run: tools/check.sh
+      - run: tools/check-sanitizers.sh
       - run: mkdir "$RUNNER_TEMP/out" && tools/package-preview.sh . "$GITHUB_SHA" "$RUNNER_TEMP/out"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

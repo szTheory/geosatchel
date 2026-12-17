@@ -33,15 +33,16 @@ if [ -n "$blocked" ]; then
 fi
 
 # Tracked text must not name a user's home directory. CI's own runner home is fine.
+pattern='/(Users|home)/[A-Za-z0-9_][A-Za-z0-9._-]*'
 if [ "$mode" = --index ]; then
-    set -- --cached -e '/(Users|home)/[a-z][a-z0-9_-]*/'
+    set -- --cached -e "$pattern"
 else
-    set -- -e '/(Users|home)/[a-z][a-z0-9_-]*/' "$revision"
+    set -- -e "$pattern" "$revision"
 fi
 status=0
-named=$(git grep -I -n -E "$@" -- . ':!tools/check-public-tree.sh') || status=$?
+named=$(git grep -I -n -o -E "$@" -- . ':!tools/check-public-tree.sh' ':!tools/test-public-tree.sh') || status=$?
 [ "$status" -le 1 ] || exit "$status"
-if printf '%s\n' "$named" | grep -v '/home/runner/' | grep .; then
+if printf '%s\n' "$named" | grep -v '/home/runner$' | grep .; then
     printf '%s\n' 'Public Git names a home directory.' >&2
     exit 1
 fi

@@ -28,7 +28,7 @@ fi
 mkdir "$stage"
 cmake -S "$src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON
 cmake --build "$work/build" --parallel
-ctest --test-dir "$work/build" --output-on-failure
+ctest --test-dir "$work/build" --output-on-failure --no-tests=error
 cp "$work/build/adapters/libretro/geosatchel_libretro.so" "$stage/"
 for fixture in geosatchel-boot.bios boot-witness.ngc progress-witness.ngc; do
     cp "$work/build/fixtures/$fixture" "$stage/"

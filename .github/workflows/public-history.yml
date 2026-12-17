@@ -17,4 +17,5 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - run: tools/test-public-tree.sh
       - run: tools/check-public-tree.sh --history HEAD
