@@ -23,9 +23,7 @@ static gs_machine *machine;
 static bool joypad = true;
 static bool frame_failure_logged;
 
-/* Start and Select are the frontend's quit chord, so Option waits this long to
-   see whether Select is coming. A shorter tap is delivered on release. */
-enum { OPTION_WAIT_FRAMES = 6, OPTION_TAP_FRAMES = 4, NO_BUTTON = 16 };
+enum { NO_BUTTON = 16 };
 
 static struct {
     bool external; /* separately supplied firmware */
@@ -33,8 +31,6 @@ static struct {
     bool fixed_clock;
     int language; /* -1 keeps what the firmware was told */
     unsigned power_id;
-    unsigned option_held, option_pulse;
-    bool option_blocked;
     uint8_t state[GS_CONSOLE_BYTES];
 } session;
 
@@ -134,8 +130,6 @@ static void describe_controls(void)
 /* Restores the console, sets what the options ask for and switches it on. */
 static void start_console(gs_machine *target)
 {
-    session.option_held = session.option_pulse = 0;
-    session.option_blocked = false;
     if (!session.external)
         return;
     if (session.resumed &&
@@ -378,24 +372,12 @@ void retro_run(void)
             if (input_state(0, RETRO_DEVICE_JOYPAD, 0, controls[i].id))
                 buttons |= controls[i].button;
         }
+        /* Start is Option, passed on at once. Start with Select is the
+           frontend's quit chord, which the guest does not see while held. */
         bool start = input_state(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_START);
         bool select = input_state(0, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_SELECT);
-        session.option_blocked |= start && select;
-        if (start) {
-            ++session.option_held;
-            if (!session.option_blocked && session.option_held > OPTION_WAIT_FRAMES)
-                buttons |= GS_OPTION;
-        } else {
-            if (session.option_held && session.option_held <= OPTION_WAIT_FRAMES &&
-                !session.option_blocked)
-                session.option_pulse = OPTION_TAP_FRAMES;
-            session.option_held = 0;
-            session.option_blocked = false;
-        }
-        if (session.option_pulse) {
-            --session.option_pulse;
+        if (start && !select)
             buttons |= GS_OPTION;
-        }
         /* A chord that includes Select never powers the console down. */
         if (session.power_id != NO_BUTTON && !(start && select) &&
             input_state(0, RETRO_DEVICE_JOYPAD, 0, session.power_id))

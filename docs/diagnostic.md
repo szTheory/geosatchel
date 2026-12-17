@@ -131,12 +131,14 @@ The pad maps to the console as follows:
 | RetroPad | Pocket | Note |
 | --- | --- | --- |
 | D-pad, A, B | stick, A, B | |
-| Start | Option | registers after 6 frames; a shorter tap arrives on release |
+| Start | Option | passed on at once, like any button |
 | Select | nothing | pressed with Start it suppresses both Option and Power |
 | R3 | Power | change or disable with the core option |
 
-The delay lets the frontend use Start+Select as its quit chord without the
-game seeing either button. A core override can enable that chord:
+Start+Select is free for the frontend's quit chord. While Select is held the
+game sees neither Option nor Power. If Start goes down a few frames before
+Select, the game sees Option until Select joins. A core override can enable
+the chord:
 
 ```
 input_quit_gamepad_combo = "4"       # Start+Select

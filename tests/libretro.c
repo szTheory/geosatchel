@@ -120,19 +120,19 @@ static void frame(uint32_t expected_color, size_t expected_audio)
     CHECK(overlap == expected_color && audio_frames == old_audio_frames + expected_audio);
 }
 
-/* Start is guest Option, but Start with Select is the frontend's quit chord.
-   Returns how many frames showed the guest seeing Option. */
-static unsigned option_frames(const struct retro_game_info *game, unsigned start_frames,
-                              unsigned select_from)
+/* Returns a bit per call, call 1 first, for calls where the guest saw the
+   button its cartridge watches, with that pad button held for press_frames. */
+static uint64_t seen_calls(const struct retro_game_info *game, unsigned id,
+                           unsigned press_frames, unsigned select_from)
 {
     CHECK(retro_load_game(game));
-    unsigned seen = 0;
+    uint64_t seen = 0;
     for (unsigned i = 1; i <= 40; ++i) {
-        inputs = i <= start_frames ? 1u << RETRO_DEVICE_ID_JOYPAD_START : 0;
-        if (select_from && i >= select_from && i <= start_frames)
+        inputs = i <= press_frames ? 1u << id : 0;
+        if (select_from && i >= select_from && i <= press_frames)
             inputs |= 1u << RETRO_DEVICE_ID_JOYPAD_SELECT;
         retro_run();
-        seen += overlap == 0x00ff00;
+        seen |= (uint64_t)(overlap == 0x00ff00) << (i - 1);
     }
     retro_unload_game();
     return seen;
@@ -204,12 +204,20 @@ int main(int argc, char **argv)
         CHECK(reads & (1u << ids[bit]));
         retro_unload_game();
     }
-    cart[0x206] = 0x40;
-    CHECK(option_frames(&game, 30, 0) > 0);  /* held */
-    CHECK(option_frames(&game, 2, 0) > 0);   /* a short tap still arrives */
-    CHECK(option_frames(&game, 30, 1) == 0); /* quit chord pressed together */
-    CHECK(option_frames(&game, 30, 4) == 0); /* Menu first, then View */
-    CHECK(option_frames(&game, 4, 3) == 0);  /* and released again */
+    /* Start is guest Option and arrives on the same call as any other button.
+       Start with Select is the frontend's quit chord, which the guest does not
+       see while both are held. */
+    static const unsigned lengths[] = {1, 2, 3, 6, 12, 30};
+    for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i) {
+        cart[0x206] = 0x10;
+        uint64_t a = seen_calls(&game, RETRO_DEVICE_ID_JOYPAD_A, lengths[i], 0);
+        cart[0x206] = 0x40;
+        CHECK(seen_calls(&game, RETRO_DEVICE_ID_JOYPAD_START, lengths[i], 0) == a);
+        CHECK(lengths[i] < 2 || a != 0);
+    }
+    CHECK(seen_calls(&game, RETRO_DEVICE_ID_JOYPAD_START, 30, 1) == 0);
+    /* Menu first, then View: Option is visible only until View joins. */
+    CHECK(seen_calls(&game, RETRO_DEVICE_ID_JOYPAD_START, 30, 4) == 6);
     cart[0x206] = 0x10;
     inputs = 1u << RETRO_DEVICE_ID_JOYPAD_A;
     CHECK(retro_load_game(&game));
