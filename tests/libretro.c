@@ -216,6 +216,22 @@ int main(int argc, char **argv)
         CHECK(lengths[i] < 2 || a != 0);
     }
     CHECK(seen_calls(&game, RETRO_DEVICE_ID_JOYPAD_START, 30, 1) == 0);
+    /* Run-ahead saves, runs on and restores; the replayed frame is identical. */
+    cart[0x206] = 0x10;
+    CHECK(retro_serialize_size() == 0 && retro_load_game(&game));
+    size_t state_bytes = retro_serialize_size();
+    void *state = malloc(state_bytes), *later = malloc(state_bytes), *again = malloc(state_bytes);
+    CHECK(state && later && again && retro_serialize(state, state_bytes));
+    inputs = 1u << RETRO_DEVICE_ID_JOYPAD_A;
+    retro_run();
+    CHECK(retro_serialize(later, state_bytes) && retro_unserialize(state, state_bytes));
+    retro_run();
+    CHECK(retro_serialize(again, state_bytes) && memcmp(later, again, state_bytes) == 0);
+    retro_unload_game();
+    free(state);
+    free(later);
+    free(again);
+    cart[0x206] = 0x40;
     /* Menu first, then View: Option is visible only until View joins. */
     CHECK(seen_calls(&game, RETRO_DEVICE_ID_JOYPAD_START, 30, 4) == 6);
     cart[0x206] = 0x10;

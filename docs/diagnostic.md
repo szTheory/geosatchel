@@ -145,6 +145,25 @@ input_quit_gamepad_combo = "4"       # Start+Select
 quit_press_twice = "false"
 ```
 
+### Save states and run-ahead
+
+The core supports save states. A state holds the whole machine, including
+cartridge flash, and loads only into the same build with the same firmware and
+cartridge. Loading a state that changes flash also rewrites the flash save, so
+loading an old state rolls in-game progress back to it.
+
+Games take several frames to react to a button. RetroArch's run-ahead uses
+save states to hide some of them. These override settings remove two frames:
+
+```
+run_ahead_enabled = "true"
+run_ahead_frames = "2"
+run_ahead_secondary_instance = "false"
+```
+
+Each frame of run-ahead runs the machine once more per displayed frame. A value
+larger than a game's own delay makes motion skip, so lower it if that happens.
+
 ### Core options
 
 | Key | Values (first is the default) |

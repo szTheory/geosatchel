@@ -90,6 +90,12 @@ gs_status gs_console_restore(gs_machine *machine, const void *state, size_t byte
 /* The clock advances with emulated time from whatever the host sets. */
 gs_status gs_set_clock(gs_machine *machine, const gs_clock *clock);
 gs_status gs_set_language(gs_machine *machine, gs_language language);
+/* A save state holds the whole machine, cartridge flash included, and loads
+   only into the same build with the same firmware and cartridge. A rejected
+   load changes nothing. A load that moves flash leaves it marked changed. */
+size_t gs_state_bytes(const gs_machine *machine);
+gs_status gs_state_save(const gs_machine *machine, void *state, size_t bytes);
+gs_status gs_state_load(gs_machine *machine, const void *state, size_t bytes);
 /* Runs at most one frame. Output spans are borrowed until the next operation.
    On GS_GUEST_FAULT, ticks is the stop position and output spans are empty. */
 gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame);

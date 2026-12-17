@@ -411,9 +411,17 @@ void retro_run(void)
 }
 
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
-size_t retro_serialize_size(void) { return 0; }
-bool retro_serialize(void *data, size_t len) { (void)data; (void)len; return false; }
-bool retro_unserialize(const void *data, size_t len) { (void)data; (void)len; return false; }
+/* Save states also give the frontend run-ahead, which removes a game's own
+   frames of input delay. */
+size_t retro_serialize_size(void) { return gs_state_bytes(machine); }
+bool retro_serialize(void *data, size_t len)
+{
+    return gs_state_save(machine, data, len) == GS_OK;
+}
+bool retro_unserialize(const void *data, size_t len)
+{
+    return gs_state_load(machine, data, len) == GS_OK;
+}
 void retro_cheat_reset(void) {}
 void retro_cheat_set(unsigned index, bool enabled, const char *code)
 {
