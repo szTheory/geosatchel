@@ -1,0 +1,262 @@
+# Pocket Color diagnostic profile
+
+The authored cartridge boots from an original reset stub and takes the
+INT4 path at the start of vblank. Its handler reads the A button and
+changes the order of the scroll planes for the next visible frame.
+A sprite sits between the planes. The same handler sends a command through
+the sound mailbox and pulses Z80 NMI. The Z80 drives a stereo tone through
+the T6W28 ports. The machine schedules instruction effects at instruction
+boundaries and the renderer draws one line at a time. The profile covers
+that bounded scene and a 512 KiB byte-program and sector-erase flash witness.
+
+The native runner, source SDK consumer and relocated installed SDK
+consumer run the same generated cart. The gate compares complete raster
+and PCM digests across all three. It also checks the reset vector, IRQ stack
+return, first vblank at tick 78,280, a short first call of 78,280 ticks and
+then calls of 102,485 ticks,
+the overlapping RGB pixels, the sound mailbox timing and erased sector
+boundaries independently of the digest. Delaying vblank by one tick must
+trip the test for the first vblank edge.
+
+The board map, graphics timings and selected flash geometry are based on
+the [MAME Pocket driver](https://github.com/mamedev/mame/blob/6800daf6809eb5527ed9959767535b2f106775f8/src/mame/snk/ngp.cpp)
+and its [graphics device](https://github.com/mamedev/mame/blob/6800daf6809eb5527ed9959767535b2f106775f8/src/mame/snk/k1ge.cpp).
+The [Toshiba TLCS-900 family databook](https://bitsavers.trailing-edge.com/components/toshiba/_dataBook/1994_Toshiba_TLCS-900_16_Bit_Microcontroller.pdf)
+describes the instruction families and interrupt stack behavior. The
+[Z80 technical reference](https://is.umk.pl/~jacek/zx/faq/reference/z80reference.htm)
+describes NMI timing and stack operations. The [T6W28 routing reference](https://github.com/mamedev/mame/blob/6800daf6809eb5527ed9959767535b2f106775f8/src/devices/sound/t6w28.cpp) describes the shared divider and port attenuation. The fixture bytes are generated
+from the original source in `tests/make-fixtures.py`.
+
+## libfuturo
+
+This profile is distributed as a diagnostic build of the SDK. It applies
+`sdk/geosatchel.patch` to the dispatcher from the pinned
+[libfuturo revision](https://github.com/szTheory/libfuturo/tree/ee59aae281ff2d21a157c5aa2377197994fec559)
+and compiles the same native machine objects into the SDK archive. The
+package exports `libfuturo::libfuturo` for CMake consumers. The diagnostic
+and upstream synthetic profiles are available. Use the public SDK header
+with profile `geosatchel-ngpc-diagnostic-v1` and the default configuration
+`ngpc-authored-reset`.
+
+- Button bits 0–6 are Up, Down, Left, Right, A, B and Option. An advance
+  samples them at entry, and a new cartridge resets pending input.
+- A frame ends just after the last visible line is drawn, so a button held at
+  entry is read by the game at the vblank that opens the call and shows in that
+  call's picture. The first call after a load or reset is therefore short
+  (78,280 ticks, 611 samples, silent) and later calls take 102,485 ticks.
+- A positive advance accepts one frame, RGB24 at 160 × 152 with a minimum
+  480-byte stride, and a caller span for 1,602 interleaved stereo S16 samples
+  at 48 kHz. It reports the actual sample count. A zero-work call returns no
+  output and does no guest work.
+- Bad record sizes, input masks, pointers or strides return
+  `LF_INVALID_ARGUMENT`. Unsupported configurations and diagnostic images
+  return `LF_UNSUPPORTED`. Oversize content and work return
+  `LF_LIMIT_EXCEEDED`. Short output spans return `LF_BUFFER_TOO_SMALL`.
+  Preflight rejections preserve live progress and caller buffers. A guest
+  fault reports `LF_STOP_CORE_HALTED` with no completed frame or output.
+- Load accepts a single authored cartridge span. Configuration
+  `ngpc-package-boot` instead takes one boot package: `GSPK`, version 1, the
+  firmware length (65,536) and the cartridge length as little-endian 32-bit
+  words, then the firmware, then a full 4, 8, 16 or 32 Mbit cartridge image.
+  A bad header, a wrong length or trailing bytes return `LF_INVALID_ARGUMENT`,
+  more than 16 + 65,536 + 4 MiB returns `LF_LIMIT_EXCEEDED`, and a cartridge
+  size the machine refuses returns `LF_UNSUPPORTED`. A refused load leaves the
+  instance ready for another. The package carries the firmware, so a host must
+  hold rights to the firmware it packs.
+- A package load also enables media copy and import, as one span named
+  `geosatchel-ngpc-save-v1`: `GSSV`, version 1, flags (bit 0 says a console
+  state is stored) and the flash length as little-endian 32-bit words, then
+  16,739 bytes of console state (zeros when not stored), then the cartridge's
+  flash image. The extent is 16 + 16,739 + the cartridge size. A copy never
+  disturbs the running machine: the console state comes from switching off a
+  copy of it, and is left out when that does not finish. Package behavior
+  revision 2 increments `guest_generation` once per completed frame with a
+  flash change, a change to the settings bytes covered by the stock firmware
+  checksum, or a guest write that changes a clock register. A successful
+  import also increments it. Copy and automatic clock ticks leave the token
+  alone. Copy on exit to capture the latest clock and powered-off state.
+  Import is allowed after a package load and before the first positive advance
+  completes. A wrong identity returns
+  `LF_UNSUPPORTED`, a bad span returns `LF_INVALID_ARGUMENT` and changes
+  nothing, and an accepted one restores the console, swaps in the flash and
+  powers on so the firmware starts the cartridge without first-time setup.
+  The host owns where the bytes are written and should replace them
+  atomically. Media copy and import are available for the Color boot
+  package. The SDK diagnostic configurations offer bounded frames.
+
+## Original Pocket authored diagnostic
+
+Select the K1GE model with `gs_load_original_diagnostic` or the runner's
+`--original-firmware` option. The loader accepts a 64 KiB authored firmware
+with the `GSK1` version 1 marker and a 4 Mbit `GSDI` version 1 cartridge
+marked for Original Pocket. It checks the firmware reset vector and
+cartridge geometry before copying the pair. The Color routes refuse the
+Original Pocket diagnostic.
+
+Build with the default test fixtures enabled and run:
+
+```sh
+cmake -S . -B build
+cmake --build build
+build/geosatchel-diagnostic --original-firmware \
+  build/fixtures/original-diagnostic.bios build/fixtures/original-diagnostic.ngp
+```
+
+The cartridge checks that the firmware reached it through the reset vector.
+At (32, 32), the first frame shows the plane's reset palette level 7
+(black). Holding A moves a sprite at level 1 (`#dbdbdb`) in front of the
+plane, and releasing A restores the black pixel. A second tile at (48, 32)
+stays at level 3 (`#929292`). The renderer maps K1GE's eight shade levels
+to RGB24. SNK specifies the reset palette and a 515-clock line, 199-line
+frame, and 152 visible lines. The native runner ends the first call after
+78,280 ticks and subsequent calls each advance by 102,485 ticks. The first
+frame is silent and the VBlank handler starts a 500 Hz tone via the Z80.
+[SNK K1GE reference](https://neogeopocket.es/articles/desarrollo-docs/k1ge-technical-reference/) ·
+[SNK register table](https://neogeopocket.es/articles/desarrollo-docs/k2ge-resolution/)
+
+For libfuturo use profile `geosatchel-ngpc-diagnostic-v1` and configuration
+`ngp-authored-diagnostic` with the same version 1 `GSPK` envelope and authored
+pair. This configuration exposes input, video, audio and frame stepping.
+`tools/check.sh` checks the native ticks and compares full RGB24 and stereo
+PCM fingerprints from the native runner, source SDK consumer and an
+independent build of the consumer against the relocated installed SDK.
+The qualified route covers the generated firmware and cartridge.
+
+## libretro diagnostic
+
+Configure with `-DGS_BUILD_LIBRETRO=ON` to build the shared core. It
+negotiates XRGB8888 video and uses the machine's frame and audio rates.
+The pad maps to the console as follows:
+
+| RetroPad | Pocket | Note |
+| --- | --- | --- |
+| D-pad, A, B | stick, A, B | |
+| Start | Option | registers after 6 frames; a shorter tap arrives on release |
+| Select | nothing | pressed with Start it suppresses both Option and Power |
+| R3 | Power | change or disable with the core option |
+
+The delay lets the frontend use Start+Select as its quit chord without the
+game seeing either button. A core override can enable that chord:
+
+```
+input_quit_gamepad_combo = "4"       # Start+Select
+quit_press_twice = "false"
+```
+
+### Core options
+
+| Key | Values (first is the default) |
+| --- | --- |
+| `geosatchel_console_memory` | `enabled`, `disabled` |
+| `geosatchel_auto_power` | `enabled`, `disabled` |
+| `geosatchel_clock` | `host`, `fixed` (1999-01-01 00:00) |
+| `geosatchel_language` | `firmware`, `english`, `japanese` |
+| `geosatchel_power_button` | `r3`, `l3`, `r2`, `l2`, `r`, `l`, `select`, `disabled` |
+
+Options take effect when content loads. The language option applies to a
+console that has already been set up, and updates the firmware's settings sum
+so setup does not run again.
+
+### Console settings
+
+With separately loaded firmware the console keeps its settings and clock
+across cartridges, apart from cartridge saves. On quit the core switches the
+console off, as an owner would, and writes `geosatchel-console.gsc` to the
+save directory. The next launch restores it and switches it on, so the
+firmware skips first-time setup. Every cartridge that shares a save directory
+shares one console. The file is checksummed, bound to the firmware that wrote
+it and replaced atomically; a file that fails those checks is left alone and
+the console starts from setup. It is not rewritten if the console cannot
+power off, for instance after a guest fault. Deleting it, or disabling
+`geosatchel_console_memory`, returns to setup.
+
+The harness exercises the authored
+cartridge through the shared ABI. Stock firmware and retail cartridges
+still require their own boot qualification.
+
+## Separately loaded firmware
+
+The build also generates `geosatchel-boot.bios` and `boot-witness.ngc` in
+the fixtures directory. The original firmware starts at its reset vector,
+sets a value in RAM and reads the entry address from the cartridge header
+before jumping to it. It initializes the cartridge stack in work RAM.
+The cartridge calls and returns through that stack, checks the startup
+value and responds to A and Right while producing video and audio. The raw
+Color route checks the firmware size, reset and cartridge entry addresses,
+and cartridge mode. Color cartridges and monochrome ones both load; the Color
+firmware runs a monochrome cartridge in the video chip's compatibility mode.
+Original monochrome hardware is not emulated. It accepts full 4 Mbit and 8 Mbit top-boot images and
+uses the image size to identify and map the flash chip.
+
+```sh
+build/geosatchel-diagnostic --firmware build/fixtures/geosatchel-boot.bios \
+    build/fixtures/boot-witness.ngc
+```
+
+For the libretro witness, place the generated firmware in the frontend's
+system directory as `geosatchel-boot.bios`, then load `boot-witness.ngc`.
+The existing one-file diagnostic still runs from its built-in reset stub.
+
+The boot witness uses the [NGP cartridge header layout](https://fileformats.org/code/firmware/ngp/)
+and the [TLCS-900/H instruction and condition tables](https://github.com/mamedev/mame/tree/6800daf6809eb5527ed9959767535b2f106775f8/src/devices/cpu/tlcs900).
+The initial cartridge stack address follows the [independent NeoPop-based
+boot implementation](https://github.com/libretro/beetle-ngp-libretro/blob/master/mednafen/ngp/TLCS-900h/TLCS900h_registers.c).
+
+On Linux and macOS, the libretro adapter stores modified raw cartridge flash
+in the frontend's save directory. The record binds the original cart digest,
+profile and geometry, and verifies the payload digest before import. The
+adapter flushes changes after a completed frame, using a temporary file and
+atomic replacement. A missing save directory setting gives volatile play.
+The SHA-256 implementation is built from the pinned Apache-2.0
+[libfuturo source](https://github.com/szTheory/libfuturo/blob/ee59aae281ff2d21a157c5aa2377197994fec559/src/sha256.c).
+
+## Probing a frame failure
+
+The libretro log reports the first failed frame per load or reset. It
+includes the native status, one-based frame number, guest tick and, for
+a CPU fault, the CPU name, its program counter and the primary opcode.
+
+Build with `-DGS_BUILD_LIBRETRO=ON` and testing enabled. Run
+`build/adapters/libretro/gs-libretro-probe "$SYSTEM_DIRECTORY" "$CART_A" "$CART_B" build/fixtures/boot-witness.ngc`
+to probe 180 calls per cartridge with Boot Witness as the final control.
+Save access is disabled by default. Set `GS_PROBE_SAVE_DIRECTORY` to an
+empty directory to isolate any saves from an existing frontend session.
+The output labels cases by argument order without printing file paths.
+Set `GS_PROBE_CALLS` to choose a run length from 1 through 36000.
+Set `GS_PROBE_OPTION_RANGE=FIRST:LAST` to hold Option on those one-based
+calls, including both endpoints. Set `GS_PROBE_POWER_AT` to hold Power
+on one call and release it on the next. Set `GS_PROBE_INPUT` to
+comma-separated `FIRST:LAST:BUTTON` ranges for `a`, `b`, `up`, `down`,
+`left`, `right`, `option`, `power` or `select`. Ranges include both endpoints and can
+overlap to hold multiple buttons. Omit the input settings for a run
+with no buttons pressed.
+The probe fixes the clock, forgets the console and, when
+`GS_PROBE_POWER_AT` is set, leaves power-on to the run, so results repeat.
+`GS_PROBE_VARIABLES=key=value,...` overrides any core option.
+Set `GS_PROBE_CAPTURE_DIRECTORY` to an existing private directory to write
+the final frame for each case as an RGB PPM. The probe exits with an error
+if it cannot capture a requested frame and refuses to overwrite a capture.
+Set `GS_PROBE_CAPTURE_EVERY=N` to also write every Nth frame.
+Set `GS_PROBE_AUDIO_FILE` to a new file to keep the run's audio as raw
+48 kHz, 16-bit, little-endian stereo.
+Keep private media and logs out of the source tree.
+
+## Corpus sweep
+
+`tools/sweep.py` runs every cartridge in a directory through the probe, one
+process and one empty save directory each, pressing Power once and then A at
+fixed calls:
+
+```sh
+cmake -S . -B .local/sweep/build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON
+cmake --build .local/sweep/build --parallel
+python3 -I tools/sweep.py --build .local/sweep/build \
+    --system .local/sweep/system --carts .local/sweep/carts --out .local/sweep/results
+```
+
+`results.tsv` reports two things separately. `progress` says what the picture
+did; `result` says whether 4200 calls finished without a load refusal or guest
+fault. A cartridge can complete and still sit on a blank screen, so read the
+`sheet-N.png` contact sheets, which show one row per cartridge in table order.
+None of this shows that a game is playable. Keep the cartridges, firmware and
+results under `.local/` or outside the checkout.

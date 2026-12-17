@@ -1,0 +1,76 @@
+name: Platforms
+
+# macOS and Windows are a release gate and a weekly check, not pull-request checks.
+# Do not make these jobs required in branch protection.
+on:
+  workflow_call:
+    outputs:
+      macos:
+        value: ${{ jobs.macos.outputs.passed }}
+      windows:
+        value: ${{ jobs.windows.outputs.passed }}
+  workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
+  pull_request:
+    paths: ['.github/workflows/platforms.yml', '.github/workflows/release.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  changed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          run=true
+          if [ "$EVENT" = schedule ]; then
+              last=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow platforms.yml --branch main \
+                  --event schedule --status success --limit 1 --json headSha --jq '.[0].headSha // ""')
+              [ "$last" != "$GITHUB_SHA" ] || run=false
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  macos:
+    needs: changed
+    outputs:
+      passed: ${{ steps.passed.outputs.passed }}
+    if: needs.changed.outputs.run == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: tools/check.sh
+      - id: passed
+        shell: bash
+        run: echo passed=true >> "$GITHUB_OUTPUT"
+
+  # Covers the core and its tests. Flash persistence in the libretro adapter is
+  # POSIX only, and no Windows artifact is published.
+  windows:
+    needs: changed
+    outputs:
+      passed: ${{ steps.passed.outputs.passed }}
+    if: needs.changed.outputs.run == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: cmake -S . -B build
+      - run: cmake --build build --config Release --parallel
+      - run: ctest --test-dir build -C Release --output-on-failure --no-tests=error
+      - id: passed
+        shell: bash
+        run: echo passed=true >> "$GITHUB_OUTPUT"

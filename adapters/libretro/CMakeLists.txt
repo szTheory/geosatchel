@@ -1,0 +1,71 @@
+set(retro_revision ae22debd425c33fe355ac2e51d9a140d7e8b3fa6)
+set(retro_include "${CMAKE_CURRENT_BINARY_DIR}/include")
+file(MAKE_DIRECTORY "${retro_include}")
+file(DOWNLOAD
+    "https://raw.githubusercontent.com/libretro/libretro-common/${retro_revision}/include/libretro.h"
+    "${retro_include}/libretro.h"
+    EXPECTED_HASH SHA256=469b0fbe2919ca9f5372b48a94ff8af51f70ee00c364798ec70670ecf6b7f9da
+    TLS_VERIFY ON)
+
+add_library(geosatchel-libretro SHARED core.c)
+set_target_properties(geosatchel-libretro PROPERTIES
+    C_VISIBILITY_PRESET hidden PREFIX "" OUTPUT_NAME geosatchel_libretro)
+target_include_directories(geosatchel-libretro PRIVATE "${retro_include}")
+target_link_libraries(geosatchel-libretro PRIVATE geosatchel)
+gs_c_target(geosatchel-libretro)
+install(TARGETS geosatchel-libretro LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/libretro"
+    RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/libretro")
+
+if(UNIX)
+    set(digest_revision ee59aae281ff2d21a157c5aa2377197994fec559)
+    set(digest_url "https://raw.githubusercontent.com/szTheory/libfuturo/${digest_revision}/src")
+    file(DOWNLOAD "${digest_url}/sha256.c" "${retro_include}/sha256.c"
+        EXPECTED_HASH SHA256=749ea201b205b6084388d5800edc42b00bb844aef4818b77a85d232058ed494f
+        TLS_VERIFY ON)
+    file(DOWNLOAD "${digest_url}/sha256.h" "${retro_include}/sha256.h"
+        EXPECTED_HASH SHA256=dd159a6488d6e5e394f3ecfd0b02e856f49b433845898a8faef6886446f65935
+        TLS_VERIFY ON)
+    target_sources(geosatchel-libretro PRIVATE save.c "${retro_include}/sha256.c")
+    target_compile_definitions(geosatchel-libretro PRIVATE GS_RETRO_PERSISTENCE)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(gs-libretro-probe "${PROJECT_SOURCE_DIR}/tools/libretro-probe.c")
+    target_include_directories(gs-libretro-probe PRIVATE "${retro_include}"
+        "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
+    target_link_libraries(gs-libretro-probe PRIVATE geosatchel-libretro)
+    gs_c_target(gs-libretro-probe)
+    add_executable(gs-libretro-test "${PROJECT_SOURCE_DIR}/tests/libretro.c")
+    target_include_directories(gs-libretro-test PRIVATE "${retro_include}" "${PROJECT_SOURCE_DIR}/sdk/consumer")
+    target_link_libraries(gs-libretro-test PRIVATE geosatchel-libretro)
+    gs_c_target(gs-libretro-test)
+    add_dependencies(gs-libretro-test gs-fixtures)
+    add_test(NAME libretro COMMAND gs-libretro-test "${diag_cart}" "${boot_cart}" "${fixture_dir}")
+endif()
+
+if(BUILD_TESTING AND UNIX)
+    add_executable(gs-console-file-test "${PROJECT_SOURCE_DIR}/tests/console-file.c"
+        save.c "${retro_include}/sha256.c")
+    target_include_directories(gs-console-file-test PRIVATE "${retro_include}" "${CMAKE_CURRENT_SOURCE_DIR}")
+    target_link_libraries(gs-console-file-test PRIVATE geosatchel)
+    gs_c_target(gs-console-file-test)
+    add_test(NAME console-file COMMAND gs-console-file-test)
+    add_executable(gs-libretro-save-test "${PROJECT_SOURCE_DIR}/tests/libretro-save.c")
+    target_include_directories(gs-libretro-save-test PRIVATE "${retro_include}"
+        "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
+    target_link_libraries(gs-libretro-save-test PRIVATE geosatchel-libretro)
+    gs_c_target(gs-libretro-save-test)
+    add_dependencies(gs-libretro-save-test gs-fixtures)
+    add_test(NAME save-restart COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
+        "${fixture_dir}" "${progress_cart}" 1 0x78100)
+    add_test(NAME save-restart-8mbit COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
+        "${fixture_dir}" "${progress_8mbit_cart}" 2 0xfa100)
+    add_test(NAME save-restart-16mbit COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
+        "${fixture_dir}" "${progress_16mbit_cart}" 3 0x1fa100)
+    add_test(NAME save-restart-32mbit COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
+        "${fixture_dir}" "${progress_32mbit_cart}" 4 0x3fa100)
+endif()

@@ -1,0 +1,86 @@
+cmake_minimum_required(VERSION 3.20)
+project(geosatchel VERSION 0.1.0 LANGUAGES C)
+
+include(CTest)
+include(GNUInstallDirs)
+option(GS_TEST_VBLANK_MUTATION "Deliberately delay vblank by one tick" OFF)
+option(GS_BUILD_LIBFUTURO "Build the pinned diagnostic libfuturo SDK" OFF)
+
+function(gs_c_target target)
+    set_target_properties(${target} PROPERTIES
+        C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+    if(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU")
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    endif()
+endfunction()
+
+add_library(geosatchel-objects OBJECT src/machine.c src/tlcs900h.c src/k2ge.c src/sound.c src/z80.c src/psg.c src/console.c src/flash.c)
+target_include_directories(geosatchel-objects PRIVATE include)
+set_target_properties(geosatchel-objects PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+gs_c_target(geosatchel-objects)
+add_library(geosatchel STATIC $<TARGET_OBJECTS:geosatchel-objects>)
+target_include_directories(geosatchel PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
+if(GS_TEST_VBLANK_MUTATION)
+    target_compile_definitions(geosatchel-objects PRIVATE GS_VBLANK_TICK_OFFSET=1)
+endif()
+
+add_executable(geosatchel-diagnostic tools/diagnostic.c)
+target_include_directories(geosatchel-diagnostic PRIVATE sdk/consumer)
+target_link_libraries(geosatchel-diagnostic PRIVATE geosatchel)
+gs_c_target(geosatchel-diagnostic)
+
+if(BUILD_TESTING)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
+    set(diag_cart "${fixture_dir}/color-diagnostic.ngc")
+    set(original_rom "${fixture_dir}/original-diagnostic.bios")
+    set(original_cart "${fixture_dir}/original-diagnostic.ngp")
+    set(flash_cart "${fixture_dir}/flash-witness.ngc")
+    set(boot_rom "${fixture_dir}/geosatchel-boot.bios")
+    set(boot_cart "${fixture_dir}/boot-witness.ngc")
+    set(progress_cart "${fixture_dir}/progress-witness.ngc")
+    set(progress_8mbit_cart "${fixture_dir}/progress-8mbit-witness.ngc")
+    set(progress_16mbit_cart "${fixture_dir}/progress-16mbit-witness.ngc")
+    set(progress_32mbit_cart "${fixture_dir}/progress-32mbit-witness.ngc")
+    add_custom_command(OUTPUT "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
+        "${original_rom}" "${original_cart}"
+        "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}"
+        COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-fixtures.py" "${fixture_dir}"
+        DEPENDS tests/make-fixtures.py VERBATIM)
+    add_custom_target(gs-fixtures ALL DEPENDS "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
+        "${original_rom}" "${original_cart}"
+        "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}")
+    add_executable(gs-native-test tests/native.c)
+    target_include_directories(gs-native-test PRIVATE src sdk/consumer)
+    target_link_libraries(gs-native-test PRIVATE geosatchel)
+    gs_c_target(gs-native-test)
+    add_dependencies(gs-native-test gs-fixtures)
+    add_test(NAME native COMMAND gs-native-test "${diag_cart}" "${flash_cart}")
+    add_test(NAME diagnostic COMMAND geosatchel-diagnostic "${diag_cart}")
+    add_test(NAME original-runner COMMAND geosatchel-diagnostic --original-firmware
+        "${original_rom}" "${original_cart}")
+    add_executable(gs-boot-test tests/boot.c)
+    target_include_directories(gs-boot-test PRIVATE src sdk/consumer)
+    target_link_libraries(gs-boot-test PRIVATE geosatchel)
+    gs_c_target(gs-boot-test)
+    add_dependencies(gs-boot-test gs-fixtures)
+    add_test(NAME firmware COMMAND gs-boot-test "${boot_rom}" "${boot_cart}")
+    add_executable(gs-package-native tests/package-native.c)
+    target_include_directories(gs-package-native PRIVATE src sdk/consumer)
+    target_link_libraries(gs-package-native PRIVATE geosatchel)
+    gs_c_target(gs-package-native)
+    add_dependencies(gs-package-native gs-fixtures)
+    add_test(NAME package-native COMMAND gs-package-native "${boot_rom}" "${boot_cart}")
+    add_test(NAME firmware-runner COMMAND geosatchel-diagnostic --firmware "${boot_rom}" "${boot_cart}")
+    set_tests_properties(diagnostic firmware-runner PROPERTIES
+        PASS_REGULAR_EXPRESSION "frame=3 ticks=283250 overlap=#00ff00")
+endif()
+
+if(GS_BUILD_LIBFUTURO)
+    add_subdirectory(sdk)
+endif()
+
+option(GS_BUILD_LIBRETRO "Build the shared libretro core" OFF)
+if(GS_BUILD_LIBRETRO)
+    add_subdirectory(adapters/libretro)
+endif()
