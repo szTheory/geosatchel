@@ -60,6 +60,7 @@ if(BUILD_TESTING)
     add_test(NAME original-runner COMMAND geosatchel-diagnostic --original-firmware
         "${original_rom}" "${original_cart}")
     add_executable(gs-state-test tests/state.c)
+    target_include_directories(gs-state-test PRIVATE src)
     target_link_libraries(gs-state-test PRIVATE geosatchel)
     gs_c_target(gs-state-test)
     add_dependencies(gs-state-test gs-fixtures)

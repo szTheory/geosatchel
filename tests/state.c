@@ -1,4 +1,4 @@
-#include "geosatchel.h"
+#include "pocket.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -66,6 +66,25 @@ int main(int argc, char **argv)
     CHECK(gs_state_load(other, state, bytes) == GS_INVALID_ARGUMENT);
     cart[0x20] ^= 1;
     CHECK(gs_state_save(machine, again, bytes) == GS_OK && memcmp(before, again, bytes) == 0);
+
+    /* The same header over different code is another revision. */
+    cart[sizeof(cart) - 1] ^= 1;
+    CHECK(gs_load_diagnostic(other, cart, sizeof(cart)) == GS_OK);
+    CHECK(gs_state_load(other, state, bytes) == GS_INVALID_ARGUMENT);
+    cart[sizeof(cart) - 1] ^= 1;
+
+    /* A well-formed checksum over out-of-range fields is still refused. */
+    unsigned char *fields[] = {
+        &machine->run.psg.latch[0], &machine->run.psg.attenuation[3][1],
+        (unsigned char *)&machine->run.main.halted
+    };
+    for (size_t i = 0; i < sizeof(fields) / sizeof(fields[0]); ++i) {
+        unsigned char kept = *fields[i];
+        *fields[i] = 200;
+        CHECK(gs_state_save(machine, again, bytes) == GS_OK);
+        *fields[i] = kept;
+        CHECK(gs_state_load(machine, again, bytes) == GS_INVALID_ARGUMENT);
+    }
 
     /* Rolling flash back leaves it marked for writing, so a host's disk copy
        follows the machine. An unmoved cartridge stays clean. */

@@ -11,6 +11,15 @@
 #include "save.h"
 static gs_save backing;
 static gs_console_file console_file;
+/* How save states change what may be written. Run-ahead writes flash in frames
+   it then throws away, so once states are in use a write waits until flash has
+   been still for SETTLE_CALLS. */
+enum { SETTLE_CALLS = 60 };
+static struct {
+    bool states, secondary, backed_up;
+    uint32_t revision;
+    unsigned still;
+} persistence;
 #endif
 
 static retro_environment_t environment;
@@ -161,7 +170,8 @@ static void keep_console(void)
 {
 #ifdef GS_RETRO_PERSISTENCE
     static uint8_t state[GS_CONSOLE_BYTES];
-    if (!machine || !session.external || !session.console_memory || !console_file.path)
+    if (!machine || !session.external || !session.console_memory || !console_file.path ||
+        persistence.secondary)
         return;
     gs_status status = gs_power_off(machine);
     if (status == GS_OK)
@@ -172,6 +182,47 @@ static void keep_console(void)
         log_error("console settings write failed", 1);
 #endif
 }
+
+#ifdef GS_RETRO_PERSISTENCE
+static void flush_settled(void)
+{
+    if (persistence.secondary)
+        return;
+    if (persistence.states) {
+        uint32_t revision = gs_flash_revision(machine);
+        if (revision != persistence.revision) {
+            persistence.revision = revision;
+            persistence.still = 0;
+        }
+        if (persistence.still < SETTLE_CALLS) {
+            ++persistence.still;
+            return;
+        }
+    }
+    if (!gs_save_flush(&backing, machine))
+        log_error("flash backing write failed", 1);
+}
+
+/* Before a load the player asked for, keep a copy of what it may overwrite.
+   Run-ahead and netplay rewinds are not the player's loads. */
+static bool prepare_load(void)
+{
+    int context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+    if (!environment(RETRO_ENVIRONMENT_GET_SAVESTATE_CONTEXT, &context))
+        context = RETRO_SAVESTATE_CONTEXT_NORMAL;
+    persistence.states = true;
+    if (context == RETRO_SAVESTATE_CONTEXT_RUNAHEAD_SAME_BINARY)
+        persistence.secondary = true; /* the primary instance owns the files */
+    if (context != RETRO_SAVESTATE_CONTEXT_NORMAL || persistence.backed_up)
+        return true;
+    persistence.backed_up = gs_save_flush(&backing, machine) &&
+                            gs_save_backup(backing.path, backing.directory) &&
+                            gs_save_backup(console_file.path, console_file.directory);
+    if (!persistence.backed_up)
+        log_error("state not loaded: could not back up the current save", 1);
+    return persistence.backed_up;
+}
+#endif
 
 void retro_set_environment(retro_environment_t cb)
 {
@@ -286,7 +337,7 @@ bool retro_load_game(const struct retro_game_info *game)
     const char *directory = NULL;
     if (raw && !environment(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &directory))
         directory = NULL;
-    if (!gs_save_flush(&backing, machine) ||
+    if ((!persistence.secondary && !gs_save_flush(&backing, machine)) ||
         !gs_save_open(&next, directory, candidate, game->data, game->size)) {
         log_error("flash backing refused", 1);
         gs_save_close(&next);
@@ -306,6 +357,7 @@ bool retro_load_game(const struct retro_game_info *game)
 #ifdef GS_RETRO_PERSISTENCE
     gs_save_close(&backing);
     backing = next;
+    memset(&persistence, 0, sizeof(persistence));
 #endif
     gs_destroy(machine);
     machine = candidate;
@@ -343,7 +395,7 @@ void retro_unload_game(void)
     /* Powering off lets the game write its own save, so flush afterwards. */
     keep_console();
 #ifdef GS_RETRO_PERSISTENCE
-    if (!gs_save_flush(&backing, machine))
+    if (!persistence.secondary && !gs_save_flush(&backing, machine))
         log_error("flash backing write failed", 1);
     gs_save_close(&backing);
     gs_console_close(&console_file);
@@ -392,8 +444,7 @@ void retro_run(void)
         return;
     }
 #ifdef GS_RETRO_PERSISTENCE
-    if (!gs_save_flush(&backing, machine))
-        log_error("flash backing write failed", 1);
+    flush_settled();
 #endif
     if (video) {
         static uint32_t pixels[GS_WIDTH * GS_HEIGHT];
@@ -416,10 +467,17 @@ unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
 size_t retro_serialize_size(void) { return gs_state_bytes(machine); }
 bool retro_serialize(void *data, size_t len)
 {
+#ifdef GS_RETRO_PERSISTENCE
+    persistence.states = true;
+#endif
     return gs_state_save(machine, data, len) == GS_OK;
 }
 bool retro_unserialize(const void *data, size_t len)
 {
+#ifdef GS_RETRO_PERSISTENCE
+    if (!machine || !prepare_load())
+        return false;
+#endif
     return gs_state_load(machine, data, len) == GS_OK;
 }
 void retro_cheat_reset(void) {}

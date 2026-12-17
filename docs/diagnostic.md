@@ -150,7 +150,13 @@ quit_press_twice = "false"
 The core supports save states. A state holds the whole machine, including
 cartridge flash, and loads only into the same build with the same firmware and
 cartridge. Loading a state that changes flash also rewrites the flash save, so
-loading an old state rolls in-game progress back to it.
+loading an old state rolls in-game progress back to it. Before the first load
+of a session the core copies the flash save and console settings to files
+ending in `.before-state`.
+
+Once a frontend uses states, a flash write reaches disk after flash has been
+still for 60 calls, about a second, or when the game is closed. This keeps
+writes made by discarded run-ahead frames off disk.
 
 Games take several frames to react to a button. RetroArch's run-ahead uses
 save states to hide some of them. These override settings remove two frames:

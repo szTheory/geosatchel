@@ -46,6 +46,7 @@ static gs_status load(gs_machine *machine, const uint8_t *firmware, const uint8_
     machine->cart_bytes = bytes;
     machine->original_pocket = original_pocket;
     machine->flash_changed = false;
+    machine->identity = gs_state_identity(machine);
     return gs_reset(machine);
 }
 

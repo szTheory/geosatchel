@@ -27,6 +27,13 @@ def main():
 
         run("none", "black")
         assert not backing.exists()
+        run("a", "secondary")
+        assert not backing.exists()
+        run("a", "settle")
+        copy = backing.with_name(backing.name + ".before-state")
+        assert copy.read_bytes()[:8] == backing.read_bytes()[:8]
+        copy.unlink()
+        backing.unlink()
         run("a", "red")
         good = backing.read_bytes()
         payload = good[72:]

@@ -49,6 +49,8 @@ struct gs_machine {
     size_t cart_bytes;
     bool original_pocket;
     bool flash_changed;
+    uint32_t flash_revision; /* moves on every flash change; never rolls back */
+    uint64_t identity; /* firmware, profile and cartridge as loaded */
     unsigned flash_state[2]; /* one per chip */
     struct {
         uint8_t ram[0x4000], video[0x4000], io[0xc0];
@@ -71,6 +73,7 @@ struct gs_machine {
     } run;
 };
 
+uint64_t gs_state_identity(const gs_machine *machine);
 uint8_t gs_bus_read(gs_machine *machine, uint32_t address);
 void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value);
 /* A device raises interrupt vector number `vector` (the vector address / 4).

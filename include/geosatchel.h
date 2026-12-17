@@ -78,6 +78,8 @@ const uint8_t *gs_flash_image(const gs_machine *machine, size_t *bytes);
 gs_status gs_flash_restore(gs_machine *machine, const void *image, size_t bytes);
 bool gs_flash_changed(const gs_machine *machine);
 void gs_flash_mark_saved(gs_machine *machine);
+/* Differs after any change to flash, so a host can wait for writes to settle. */
+uint32_t gs_flash_revision(const gs_machine *machine);
 /* The console's battery-backed state is separate from cartridge flash. After a
    load, restore a saved console and ask for power; the firmware then starts the
    cartridge without its first-time setup. To save one, power off and serialize
