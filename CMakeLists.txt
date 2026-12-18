@@ -42,14 +42,19 @@ if(BUILD_TESTING)
     set(progress_8mbit_cart "${fixture_dir}/progress-8mbit-witness.ngc")
     set(progress_16mbit_cart "${fixture_dir}/progress-16mbit-witness.ngc")
     set(progress_32mbit_cart "${fixture_dir}/progress-32mbit-witness.ngc")
+    set(lag3_cart "${fixture_dir}/lag3-witness.ngc")
+    set(lag6_cart "${fixture_dir}/lag6-witness.ngc")
+    set(flash_lag3_cart "${fixture_dir}/flash-lag3-witness.ngc")
     add_custom_command(OUTPUT "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
         "${original_rom}" "${original_cart}"
         "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}"
+        "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}"
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-fixtures.py" "${fixture_dir}"
         DEPENDS tests/make-fixtures.py VERBATIM)
     add_custom_target(gs-fixtures ALL DEPENDS "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
         "${original_rom}" "${original_cart}"
-        "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}")
+        "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}"
+        "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}")
     add_executable(gs-native-test tests/native.c)
     target_include_directories(gs-native-test PRIVATE src sdk/consumer)
     target_link_libraries(gs-native-test PRIVATE geosatchel)

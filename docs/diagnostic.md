@@ -167,8 +167,19 @@ run_ahead_frames = "2"
 run_ahead_secondary_instance = "false"
 ```
 
-Each frame of run-ahead runs the machine once more per displayed frame. A value
-larger than a game's own delay makes motion skip, so lower it if that happens.
+Each frame of run-ahead runs the machine once more per displayed frame. The
+frontend holds the cached input for the speculative frames, so a one-frame tap
+is seen as `N + 1` frames of press. Keep `N + 1` below the game's own delay
+(measured in calls, not milliseconds). Two is safe for the measured routes:
+R-1, Sonic and Metal Slug have delays of 6, 6 and 5 calls. A higher value
+stretches short taps into reactions and can make motion skip; lower it if that
+happens.
+
+`tests/libretro-runahead.c` proves the rule with authored fixtures. A held
+press is a pure video/PCM shift; a tap is unchanged while `N + 1 < d` and is
+stretched once `N + 1 == d`; a discarded speculative flash write leaves the
+original save byte; and a secondary instance writes nothing. Run it with
+`ctest -R runahead`.
 
 ### Core options
 

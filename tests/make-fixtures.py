@@ -207,6 +207,54 @@ def progress_pair(cart, slot=0x278100, base=0x200000):
     return cart
 
 
+def lag_pair(cart, delay, flash=False):
+    """React to a held A after `delay` vblanks. With flash=True the reaction
+    programs a flash byte before it changes the palette, so a run-ahead
+    speculative reaction can be checked for a discarded write."""
+    cart = bytearray(cart)
+    entry = 0x1000
+    irq = bytearray()
+
+    def jr(condition):
+        irq.extend((condition, 0))
+        return len(irq) - 1
+
+    def patch(index, target):
+        delta = target - (index + 1)
+        assert -128 <= delta <= 127
+        irq[index] = delta & 0xFF
+
+    # INT4: while A is held, decrement palette entry $83e2; at zero, react.
+    irq += bytes.fromhex("c1 b0 00 21 c9 cc 10")      # LD A,($00b0); AND A,A
+    not_pressed = jr(0x66)                             # JR Z, done
+    irq += bytes.fromhex("c1 e2 83 3a 01")             # SUB ($83e2),1 (writes back)
+    not_zero = jr(0x6E)                                # JR NZ, done
+    if flash:
+        base, slot = 0x200000, 0x278100
+        irq += store(base + 0x5555, 0xAA) + store(base + 0x2AAA, 0x55)
+        irq += store(base + 0x5555, 0xA0) + store(slot, 0xFE)
+    irq += store(0x83E0, 0x0F)                         # reaction: red backdrop
+    done = len(irq)
+    patch(not_pressed, done)
+    patch(not_zero, done)
+    irq += b"\x07"                                     # RETI
+    cart[0x200:0x200 + len(irq)] = irq
+    cart[0x200:0x200 + len(irq)] = irq
+
+    # The progress startup establishes the display and palette. Add the
+    # counter seed before it; the reaction above changes the backdrop.
+    slot = 0x278100
+    show = b"\xc2" + slot.to_bytes(3, "little") + bytes.fromhex("21 c9 cc 01")
+    red = store(0x83E0, 0x0F)
+    show += bytes((0x6E, len(red))) + red
+    code = bytes.fromhex("47 00 70 00 00") + store(0x83E2, delay) + show
+    code += bytes.fromhex("40 00 02 20 00 f1 cc 6f 60")  # Install INT4 handler.
+    code += store(0x8000, 0x80) + store(0x71, 4) + bytes.fromhex("06 00 05 68 fd")
+    cart[0x1c:0x20] = (0x200000 + entry).to_bytes(4, "little")
+    cart[entry:entry + len(code)] = code
+    return cart
+
+
 if __name__ == "__main__":
     (root := Path(sys.argv[1])).mkdir(parents=True, exist_ok=True)
     (root / "color-diagnostic.ngc").write_bytes(diagnostic())
@@ -218,6 +266,9 @@ if __name__ == "__main__":
     (root / "geosatchel-boot.bios").write_bytes(bios)
     (root / "boot-witness.ngc").write_bytes(cart)
     (root / "progress-witness.ngc").write_bytes(progress_pair(cart))
+    (root / "lag3-witness.ngc").write_bytes(lag_pair(progress_pair(cart), 3))
+    (root / "lag6-witness.ngc").write_bytes(lag_pair(progress_pair(cart), 6))
+    (root / "flash-lag3-witness.ngc").write_bytes(lag_pair(progress_pair(cart), 3, flash=True))
     full_cart = cart + b"\xff" * len(cart)
     (root / "progress-8mbit-witness.ngc").write_bytes(progress_pair(full_cart, 0x2fa100))
     for name, copies, slot, base in (("16mbit", 4, 0x3fa100, 0x200000),
