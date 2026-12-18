@@ -26,6 +26,12 @@ geosatchel is a portable-C emulator project for the SNK Neo Geo Pocket and Neo G
 
 Maintainers with private planning access follow the standing milestone workflow
 in `.planning/ROLLING-ROADMAP.md` when preparing, completing or handing off a
-milestone. Refresh it from new evidence and scope the best next candidate
-before requesting the next milestone decision. Preserve the scope and
-authorization in the active OpenGSD records.
+milestone. Refresh the immediate, near-, mid- and long-term outcomes from
+new evidence. Pick the strongest next candidate and use focused read-only
+subagents to scope it before requesting a decision. Cover the relevant
+technical, owner, verification, operations and preservation perspectives,
+then challenge the recommendation for gaps. Prefer primary sources, small
+dependency trees and fast checks that surface specific failures early.
+Record the recommendation, tradeoffs, acceptance evidence and approval
+boundaries in the private planning checkout so autonomous execution starts
+with the agreed scope.
