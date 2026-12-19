@@ -1114,13 +1114,13 @@ static void sound_chip(gs_machine *machine)
     int16_t stereo[2];
     gs_bus_write(machine, 0xa2, 0xff);
     gs_audio_sample(machine, stereo);
-    CHECK(stereo[0] == 255 * 96 && stereo[1] == 0);
+    CHECK(stereo[0] == 255 * 83 && stereo[1] == 0);
     for (unsigned i = 0; i < GS_AUDIO_RATE; ++i)
         gs_audio_sample(machine, stereo);
     CHECK(stereo[0] >= 0 && stereo[0] < 400);
     gs_bus_write(machine, 0xa3, 0x80);
     gs_audio_sample(machine, stereo);
-    CHECK(stereo[1] == 128 * 96);
+    CHECK(stereo[1] == 128 * 83);
 }
 
 /* A console saved while off resumes in another machine; anything else is

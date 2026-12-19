@@ -99,6 +99,34 @@ static void dac_pair(gs_machine *m)
     CHECK(dac_on_ms >= dac_off_ms);
 }
 
+/* AUDIO-03: three tones plus noise plus both DACs stays under 90% of full
+   scale (29491) without a limiter, and the fixture is not vacuous. */
+static void full_mix(gs_machine *m)
+{
+    fresh(m);
+    m->run.io[0xb8] = 0x55;
+    for (unsigned voice = 0; voice < 3; ++voice) {
+        gs_psg_write(m, 0, (uint8_t)(0x80 | voice << 5 | 6));
+        gs_psg_write(m, 0, 0x10); /* period 0x106 */
+        attenuation(m, voice, 0);
+    }
+    attenuation(m, 3, 0);      /* noise attenuation, left */
+    gs_psg_write(m, 1, 0xf0);  /* noise attenuation, right */
+    gs_psg_write(m, 1, 0xe0);  /* noise control 0 */
+    m->run.io[0xa2] = m->run.io[0xa3] = 255;
+
+    int16_t stereo[2];
+    int peak = 0;
+    for (unsigned i = 0; i < GS_AUDIO_RATE; ++i) {
+        step_sample(m, stereo);
+        int size = stereo[0] < 0 ? -stereo[0] : stereo[0];
+        if (size > peak)
+            peak = size;
+    }
+    CHECK(peak <= 29491);
+    CHECK(peak > 28000);
+}
+
 int main(void)
 {
     gs_machine *m = gs_create();
@@ -130,6 +158,7 @@ int main(void)
 
     loudness(m);
     dac_pair(m);
+    full_mix(m);
 
     gs_destroy(m);
     puts("Audio properties: passed.");

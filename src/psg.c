@@ -11,7 +11,7 @@
 
 enum {
     NOISE_EXTRA = 3, NOISE_WHITE = 4, LFSR_RESET = 0x4000,
-    DAC_SCALE = 96, /* A full DAC swing is about six times one square wave. */
+    DAC_SCALE = 83, /* Keeps the full mix under 90% of full scale (29491). */
     DC_POLE = 32682  /* Q15; blocks the DAC's offset below about 20 Hz. */
 };
 
