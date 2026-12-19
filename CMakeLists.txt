@@ -66,6 +66,9 @@ if(BUILD_TESTING)
     add_test(NAME ci-budgets COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci-budgets.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/ci-budgets.py")
+    add_test(NAME line-ratio COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/line-ratio.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/line-ratio.py")
     add_test(NAME original-runner COMMAND geosatchel-diagnostic --original-firmware
         "${original_rom}" "${original_cart}")
     add_executable(gs-state-test tests/state.c)
