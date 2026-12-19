@@ -146,6 +146,18 @@ static void cleanup_temp_dir(const char *file_path, const char *directory)
     CHECK(rmdir(directory) == 0);
 }
 
+/* The documented flash program sequence marks the cartridge changed, so the
+   next flush writes a file. The fixture byte at 0x10000 is erased (0xff). */
+static void change_flash(gs_machine *machine, const uint8_t *cart)
+{
+    CHECK(cart[0x10000] == 0xff);
+    gs_flash_write(machine, 0x5555, 0xaa);
+    gs_flash_write(machine, 0x2aaa, 0x55);
+    gs_flash_write(machine, 0x5555, 0xa0);
+    gs_flash_write(machine, 0x10000, 0xfe);
+    CHECK(gs_flash_changed(machine));
+}
+
 static void set_entry(uint8_t *bytes, size_t size, uint32_t entry)
 {
     if (size < 0x20)
@@ -619,6 +631,120 @@ static void run_console_file(const char *name, const char *directory, unsigned c
     free(cart);
 }
 
+/* The .gsf seed is produced by gs_save_flush after the documented flash
+   program sequence, never by synthesizing the header or digests. The machine
+   is loaded with the seed cartridge by the caller, and the empty directory
+   makes the first open a missing-file success. */
+static void build_save_seed(gs_machine *machine, const char *directory, const uint8_t *cart,
+                            size_t cart_bytes, gs_save *save, uint8_t *seed, size_t seed_bytes)
+{
+    CHECK(seed_bytes == SAVE_FILE_HEADER + cart_bytes);
+    CHECK(gs_save_open(save, directory, machine, cart, cart_bytes));
+    change_flash(machine, cart);
+    CHECK(gs_save_flush(save, machine));
+    FILE *file = fopen(save->path, "rb");
+    CHECK(file != NULL);
+    CHECK(fread(seed, 1, seed_bytes, file) == seed_bytes);
+    CHECK(fgetc(file) == EOF);
+    CHECK(fclose(file) == 0);
+}
+
+/* One to eight bytes either side of the file size is the size-gate minority. */
+static size_t save_file_size(unsigned index)
+{
+    if (index % 8u != 7u)
+        return SAVE_FILE_BYTES;
+    unsigned delta = (unsigned)((index / 8u) % 8u) + 1u;
+    return (index & 8u) ? SAVE_FILE_BYTES + delta : SAVE_FILE_BYTES - delta;
+}
+
+/* Every byte is determined by (seed, case). One case in four is the untouched
+   seed at the exact size, so the loader reaches gs_flash_restore; the rest
+   change a header, digest or payload byte so the loader refuses. */
+static case_input save_open_case(const uint8_t *seed_file, unsigned index)
+{
+    case_input input;
+    uint64_t state = mix(g_seed ^ ((uint64_t)index * GOLDEN));
+    unsigned variant = index % 4u;
+    input.size = save_file_size(index);
+    input.bytes = malloc(input.size);
+    CHECK(input.bytes != NULL);
+    size_t copied = input.size < SAVE_FILE_BYTES ? input.size : SAVE_FILE_BYTES;
+    memcpy(input.bytes, seed_file, copied);
+    if (input.size > copied)
+        fill_from_prng(input.bytes + copied, input.size - copied, &state);
+
+    if (variant != 0) {
+        unsigned changes = (unsigned)(next_value(&state) % 8u) + 1u;
+        for (unsigned i = 0; i < changes; ++i) {
+            size_t offset = (size_t)(next_value(&state) % input.size);
+            input.bytes[offset] ^= (uint8_t)(next_value(&state) | 1u);
+        }
+        switch ((index / 4u) % 4u) {
+        case 0: input.bytes[0] ^= 1u; break; /* G S F L magic */
+        case 1: input.bytes[4] = 2; break; /* signature version */
+        case 2: input.bytes[8] ^= 1u; break; /* content digest */
+        default: input.bytes[input.size - 1] ^= 1u; break;
+        }
+    }
+    return input;
+}
+
+static void run_save_open(const char *name, const char *directory, unsigned cases,
+                          bool single, unsigned case_index, uint64_t seed)
+{
+    uint8_t *firmware = load_fixture(directory, "geosatchel-boot.bios", GS_FIRMWARE_BYTES);
+    uint8_t *cart = load_fixture(directory, "boot-witness.ngc", GS_CART_BYTES);
+    gs_machine *machine = gs_create();
+    CHECK(machine != NULL);
+    CHECK(gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, cart, GS_CART_BYTES) == GS_OK);
+
+    char root[] = "/tmp/geosatchel-fuzz-save-XXXXXX";
+    CHECK(mkdtemp(root) != NULL);
+    gs_save save = {0};
+    uint8_t *seed_file = malloc(SAVE_FILE_BYTES);
+    CHECK(seed_file != NULL);
+    build_save_seed(machine, root, cart, GS_CART_BYTES, &save, seed_file, SAVE_FILE_BYTES);
+
+    unsigned first = single ? case_index : 0;
+    unsigned count = single ? 1u : cases;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned index = first + i;
+        if (elapsed_ms() > TOTAL_BUDGET_MS) {
+            fprintf(stderr, "fuzz: total budget exceeded target=%s seed=%llu case=%u\n",
+                    name, (unsigned long long)seed, index);
+            exit(1);
+        }
+        case_input input = save_open_case(seed_file, index);
+        write_file(save.path, input.bytes, input.size);
+        /* gs_save_open allocates path and directory before restore can fail,
+           so every candidate is closed on both the true and false paths. */
+        gs_save candidate = {0};
+        int length = snprintf(timeout_message, sizeof timeout_message,
+                              "fuzz: timeout target=%s seed=%llu case=%u\n",
+                              name, (unsigned long long)seed, index);
+        CHECK(length > 0 && (size_t)length < sizeof timeout_message);
+        timeout_message_length = (sig_atomic_t)strlen(timeout_message);
+        arm_case();
+        bool opened = gs_save_open(&candidate, root, machine, cart, GS_CART_BYTES);
+        disarm_case();
+        timeout_message_length = 0;
+        /* The untouched seed proves gs_flash_restore is reached. */
+        if (index % 4u == 0)
+            CHECK(opened);
+        gs_save_close(&candidate);
+        ++cases_run;
+        free(input.bytes);
+    }
+
+    cleanup_temp_dir(save.path, root);
+    gs_save_close(&save);
+    free(seed_file);
+    free(firmware);
+    free(cart);
+    gs_destroy(machine);
+}
+
 static void run_targets(const char *directory, unsigned cases, bool single, unsigned case_index,
                         uint64_t seed)
 {
@@ -627,6 +753,7 @@ static void run_targets(const char *directory, unsigned cases, bool single, unsi
         {"cartridge-original", run_cartridge_original},
         {"console-restore", run_console_restore},
         {"console-file", run_console_file},
+        {"save-open", run_save_open},
     };
     target_count = sizeof targets / sizeof targets[0];
     for (size_t i = 0; i < target_count; ++i)
