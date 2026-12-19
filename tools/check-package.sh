@@ -17,14 +17,16 @@ if [ -d "$input" ]; then
 elif [ -f "$input" ]; then
     mkdir "$work/extract"
     tar -xzf "$input" -C "$work/extract"
-    package=$(find "$work/extract" -mindepth 1 -maxdepth 1 -type d | head -1)
+    dirs=$(find "$work/extract" -mindepth 1 -maxdepth 1 -type d)
+    count=$(printf '%s\n' "$dirs" | awk 'NF { n++ } END { print n + 0 }')
+    if [ "$count" -ne 1 ]; then
+        printf 'expected one package directory, found %s\n' "$count" >&2
+        exit 1
+    fi
+    package=$dirs
 else
     printf '%s\n' "not an archive or directory: $input" >&2
     exit 2
-fi
-if [ -z "$package" ]; then
-    printf '%s\n' 'no package directory' >&2
-    exit 1
 fi
 
 cmake -S "$root" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
