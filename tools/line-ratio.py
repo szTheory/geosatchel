@@ -21,11 +21,12 @@ docs: `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `LICENSE`, any `*/README.m
 other: everything else
 
 Verification is checked before source, so `tools/libretro-probe.c` counts as
-verification rather than as a `tools/*.c` source file. The first output line is
-`commit<TAB><full sha>`, so a record can parse and reproduce the counts. The
-following rows are `category<TAB>files<TAB>lines<TAB>percent` for source,
-verification, docs and other, then a `total` row. Percent is one decimal of the
-line share.
+verification rather than as a `tools/*.c` source file. With `--commit` the
+first output line is `commit<TAB><full sha>`; without it the first line is
+`worktree<TAB><HEAD sha>`, because the counts come from the working tree and
+are not addressed by that commit. The following rows are
+`category<TAB>files<TAB>lines<TAB>percent` for source, verification, docs and
+other, then a `total` row. Percent is one decimal of the line share.
 """
 import argparse
 import subprocess
@@ -110,7 +111,7 @@ def main():
     total_files = sum(entry[0] for entry in totals.values())
     total_lines = sum(entry[1] for entry in totals.values())
 
-    print(f"commit\t{sha}")
+    print(f"{'commit' if args.commit else 'worktree'}\t{sha}")
     for name in CATEGORIES:
         files, lines = totals[name]
         percent = 100 * lines / total_lines if total_lines else 0.0

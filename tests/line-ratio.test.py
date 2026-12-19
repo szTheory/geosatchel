@@ -87,19 +87,20 @@ def run_tool(repo, *extra):
 def parse(output):
     lines = output.splitlines()
     field, sha = lines[0].split("\t")
-    assert field == "commit", f"first field = {field!r}"
+    assert field in ("commit", "worktree"), f"first field = {field!r}"
     rows = {}
     for line in lines[1:]:
         name, files, count, percent = line.split("\t")
         rows[name] = (int(files), int(count), percent)
-    return sha, rows
+    return field, sha, rows
 
 
 def test_counts(repo, sha):
     done = run_tool(repo, "--commit", "HEAD")
-    got_sha, rows = parse(done.stdout)
+    field, got_sha, rows = parse(done.stdout)
     assert done.stdout.splitlines()[0] == f"commit\t{sha}", (
         f"first line = {done.stdout.splitlines()[0]!r}, expected commit\\t{sha}")
+    assert field == "commit", f"--commit field = {field!r}"
     assert got_sha == sha, f"reported sha = {got_sha!r}, expected {sha!r}"
     assert rows["source"] == (3, 5, "27.8"), f"source = {rows['source']}"
     assert rows["verification"] == (4, 10, "55.6"), f"verification = {rows['verification']}"
@@ -112,12 +113,14 @@ def test_commit_versus_working_tree(repo, sha):
     # Extend the working tree to 10 lines; the commit must still report 3.
     (repo / "src/a.c").write_bytes(b"".join(f"l{i}\n".encode() for i in range(1, 11)))
     at_commit = run_tool(repo, "--commit", "HEAD")
-    got_sha, rows = parse(at_commit.stdout)
+    field, got_sha, rows = parse(at_commit.stdout)
+    assert field == "commit", f"--commit field = {field!r}"
     assert got_sha == sha
     assert rows["source"] == (3, 5, "27.8"), (
         f"--commit HEAD source = {rows['source']}, expected the committed 3 files/5 lines")
     working = run_tool(repo)
-    working_sha, rows = parse(working.stdout)
+    field, working_sha, rows = parse(working.stdout)
+    assert field == "worktree", f"working-tree field = {field!r}, expected worktree"
     assert working_sha == sha
     assert rows["source"] == (3, 12, "48.0"), (
         f"working-tree source = {rows['source']}, expected 3 files/12 lines")
