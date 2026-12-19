@@ -1,5 +1,7 @@
-"""Drive the corpus sweep end to end and check the audio rung separates fixtures."""
+"""Drive the corpus sweep end to end and pin its audio classifier helpers."""
+import importlib.util
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -9,13 +11,83 @@ repo = Path(__file__).resolve().parents[1]
 tools_path = repo / "tools" / "sweep.py"
 
 
+def load_sweep():
+    spec = importlib.util.spec_from_file_location("sweep", tools_path)
+    sweep = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sweep)
+    return sweep
+
+
 def read_results(out):
     lines = (out / "results.tsv").read_text().splitlines()
     header = lines[0].split("\t")
     return header, [dict(zip(header, line.split("\t"))) for line in lines[1:]]
 
 
+def test_audio_rung(sweep):
+    cases = [((0, 0), "silent"), ((255, 255), "quiet"), ((256, 256), "audible"),
+             ((300, 29491), "audible"), ((300, 29492), "hot"), ((29492, 0), "silent")]
+    for (rms, peak), expected in cases:
+        got = sweep.audio_rung(rms, peak)
+        assert got == expected, f"audio_rung({rms}, {peak}) = {got!r}, expected {expected!r}"
+
+
+def test_audio_stats(sweep):
+    with tempfile.TemporaryDirectory(prefix="geosatchel-audio-") as root:
+        root = Path(root)
+        full = root / "four.raw"
+        full.write_bytes(struct.pack("<hhhh", 0, 100, -100, 1000))
+        got = sweep.audio_stats(full)
+        assert got == (504, 1000), f"audio_stats(four samples) = {got!r}"
+        odd = root / "odd.raw"
+        odd.write_bytes(b"\x00\x00\x01")
+        got = sweep.audio_stats(odd)
+        assert got == (0, 0), f"audio_stats(three bytes) = {got!r}"
+        empty = root / "empty.raw"
+        empty.write_bytes(b"")
+        got = sweep.audio_stats(empty)
+        assert got == (0, 0), f"audio_stats(empty) = {got!r}"
+        got = sweep.audio_stats(root / "missing.raw")
+        assert got is None, f"audio_stats(missing) = {got!r}"
+
+
+def test_case_name(sweep):
+    cases = {"..": "_", "a b": "a_b", ".hidden": "hidden",
+             "ok-name.ngc": "ok-name.ngc", "...": "_"}
+    for stem, expected in cases.items():
+        got = sweep.case_name(stem)
+        assert got == expected, f"case_name({stem!r}) = {got!r}, expected {expected!r}"
+
+
+def test_run_missing_capture(sweep):
+    with tempfile.TemporaryDirectory(prefix="geosatchel-run-") as root:
+        root = Path(root)
+        probe = root / "fake-probe"
+        probe.write_text("#!/bin/sh\nexit 0\n")
+        probe.chmod(0o755)
+        carts = root / "carts"
+        carts.mkdir()
+        # A stem of ".." cannot name a regular file, so reach it as a path
+        # component: Path("..").stem is ".." on every Python. On Python 3.13
+        # and older a file named "...ngc" also has that stem, but 3.14+ treats
+        # a leading-dot name as suffixless.
+        cart = carts / ".."
+        out = root / "out"
+        out.mkdir()
+        result = sweep.run(probe, root / "system", cart, out)
+        assert result["result"] == "audio capture missing", (
+            f"result = {result['result']!r}")
+        assert result["audio_rung"] == "missing", f"audio_rung = {result['audio_rung']!r}"
+        assert (out / "cases" / "_").is_dir(), "case directory out/cases/_ was not created"
+
+
 def main(probe, fixture_dir, boot_cart, lag3_cart):
+    sweep = load_sweep()
+    test_audio_rung(sweep)
+    test_audio_stats(sweep)
+    test_case_name(sweep)
+    test_run_missing_capture(sweep)
+
     build = Path(probe).resolve().parents[2]
     with tempfile.TemporaryDirectory(prefix="geosatchel-sweep-test-") as root:
         root = Path(root)
