@@ -7,9 +7,15 @@ on:
       - .github/workflows/package.yml
       - .github/workflows/release.yml
       - tools/package-preview.sh
+      - tools/**
       - docs/authored-preview.md
       - CMakeLists.txt
       - adapters/libretro/**
+      - src/**
+      - include/**
+      - sdk/**
+      - tests/**
+      - LICENSE
 
 permissions:
   contents: read
@@ -30,4 +36,7 @@ jobs:
           tar -xzf ./*.tar.gz
           cd ./*/
           sha256sum -c SHA256SUMS
-          test -f geosatchel_libretro.so && test -f LICENSE && test -f THIRD-PARTY-NOTICES
+          test -f geosatchel_libretro.so && test -f geosatchel_libretro.info \
+            && test -f LICENSE && test -f THIRD-PARTY-NOTICES
+      - name: Load the packaged core
+        run: tools/check-package.sh "$RUNNER_TEMP/out"/*.tar.gz
