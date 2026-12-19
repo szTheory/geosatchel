@@ -151,6 +151,17 @@ static void cleanup_temp_dir(const char *file_path, const char *directory)
     CHECK(rmdir(directory) == 0);
 }
 
+/* Creates a private directory under TMPDIR, the same root the gate uses. */
+static void make_temp_dir(char *root, size_t size, const char *kind)
+{
+    const char *tmp = getenv("TMPDIR");
+    if (tmp == NULL || *tmp == '\0')
+        tmp = "/tmp";
+    int length = snprintf(root, size, "%s/geosatchel-fuzz-%s-XXXXXX", tmp, kind);
+    CHECK(length > 0 && (size_t)length < size);
+    CHECK(mkdtemp(root) != NULL);
+}
+
 /* Maps a buffer whose declared size spills one byte into a PROT_NONE guard
    page, so a parser that reads every declared byte takes a fatal signal. The
    accessible region is declared_bytes - 1 bytes and starts at guard -
@@ -467,8 +478,8 @@ static void plant_save(const char *directory)
     CHECK(gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, cart, GS_CART_BYTES) == GS_OK);
     /* The hash at save.c:82 runs before any path is allocated or file written,
        so the fault leaves only this empty directory behind. */
-    char root[] = "/tmp/geosatchel-fuzz-plant-XXXXXX";
-    CHECK(mkdtemp(root) != NULL);
+    char root[1024];
+    make_temp_dir(root, sizeof root, "plant");
     uint8_t *input = guard_input(GS_CART_BYTES);
     gs_save save = {0};
     (void)gs_save_open(&save, root, machine, input, GS_CART_BYTES);
@@ -761,8 +772,8 @@ static void run_console_file(const char *name, const char *directory, unsigned c
     build_console_seed(machine, firmware, cart, seed_state);
     gs_destroy(machine);
 
-    char root[] = "/tmp/geosatchel-fuzz-console-XXXXXX";
-    CHECK(mkdtemp(root) != NULL);
+    char root[1024];
+    make_temp_dir(root, sizeof root, "console");
     gs_console_file console = {0};
     CHECK(gs_console_open(&console, root, firmware, GS_FIRMWARE_BYTES));
     CHECK(gs_console_store(&console, seed_state));
@@ -873,8 +884,8 @@ static void run_save_open(const char *name, const char *directory, unsigned case
     CHECK(machine != NULL);
     CHECK(gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, cart, GS_CART_BYTES) == GS_OK);
 
-    char root[] = "/tmp/geosatchel-fuzz-save-XXXXXX";
-    CHECK(mkdtemp(root) != NULL);
+    char root[1024];
+    make_temp_dir(root, sizeof root, "save");
     gs_save save = {0};
     uint8_t *seed_file = malloc(SAVE_FILE_BYTES);
     CHECK(seed_file != NULL);

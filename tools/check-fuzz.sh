@@ -8,7 +8,13 @@ fi
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/geosatchel-fuzz.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
+# The save plant dies on its guard-page fault, so the gate owns the plant
+# directory it leaves behind under the same TMPDIR root.
+cleanup() {
+    rm -rf -- "$work"
+    rm -rf -- "${TMPDIR:-/tmp}"/geosatchel-fuzz-plant-*
+}
+trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 
 cmake -S "$root" -B "$work/build" -DCMAKE_BUILD_TYPE=Release \
