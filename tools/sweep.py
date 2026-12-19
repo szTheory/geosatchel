@@ -75,6 +75,17 @@ def case_name(stem):
     return re.sub(r"[^A-Za-z0-9._-]", "_", stem).lstrip(".") or "_"
 
 
+def case_dir(stem):
+    """A unique case directory name for a cartridge stem.
+
+    Sanitizing alone can map two different stems to one name (`a b` and
+    `a_b`, or `Foo` and `foo` on a case-insensitive filesystem), so a short
+    digest of the full stem keeps every case's captures in its own directory.
+    """
+    digest = hashlib.sha256(stem.encode("utf-8")).hexdigest()[:8]
+    return f"{case_name(stem)}-{digest}"
+
+
 def changed(frames):
     """Adjacent checkpoint pairs that differ: a run's own activity."""
     keys = sorted(frames)
@@ -112,7 +123,7 @@ def probe_run(probe, system, cart, capture, save, calls, every, scripted, audio)
 
 
 def run(probe, system, cart, out, calls=CALLS, every=EVERY):
-    case = out / "cases" / case_name(cart.stem)
+    case = out / "cases" / case_dir(cart.stem)
     shutil.rmtree(case, ignore_errors=True)
     case.mkdir(parents=True)
     scripted = ",".join(f"{p}:{p + 4}:a" for p in PRESSES if p + 4 <= calls)

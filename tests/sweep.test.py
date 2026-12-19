@@ -59,6 +59,16 @@ def test_case_name(sweep):
         assert got == expected, f"case_name({stem!r}) = {got!r}, expected {expected!r}"
 
 
+def test_case_dir_unique(sweep):
+    # These stems sanitize to the same name; the directory names must not.
+    stems = ["a b", "a_b", "Foo", "foo"]
+    names = [sweep.case_dir(stem) for stem in stems]
+    assert len(set(names)) == len(stems), f"case directories collide: {names}"
+    for stem, name in zip(stems, names):
+        assert name.startswith(sweep.case_name(stem)), (
+            f"case_dir({stem!r}) = {name!r} lost the sanitized stem")
+
+
 def test_change_counts(sweep):
     static = {525: b"a", 1050: b"a"}
     moving = {525: b"a", 1050: b"b"}
@@ -89,16 +99,38 @@ def test_run_missing_capture(sweep):
         assert result["result"] == "audio capture missing", (
             f"result = {result['result']!r}")
         assert result["audio_rung"] == "missing", f"audio_rung = {result['audio_rung']!r}"
-        assert (out / "cases" / "_").is_dir(), "case directory out/cases/_ was not created"
+        assert (out / "cases" / sweep.case_dir("..")).is_dir(), (
+            "case directory out/cases/<sanitized>-<digest> was not created")
 
 
-def sweep_run(probe, fixture_dir, carts, out, extra):
+def sweep_run(probe, fixture_dir, carts, out, extra, jobs="1"):
     build = Path(probe).resolve().parents[2]
     return subprocess.run(
         [sys.executable, "-I", str(tools_path), "--build", str(build),
          "--system", str(fixture_dir), "--carts", str(carts), "--out", str(out),
-         "--calls", "1050", "--capture-every", "525", "--jobs", "1", *extra],
+         "--calls", "1050", "--capture-every", "525", "--jobs", jobs, *extra],
         capture_output=True, text=True)
+
+
+def test_colliding_case_names(probe, fixture_dir, boot_cart):
+    with tempfile.TemporaryDirectory(prefix="geosatchel-sweep-collision-") as root:
+        root = Path(root)
+        carts = root / "carts"
+        carts.mkdir()
+        for name in ("a b.ngc", "a_b.ngc"):
+            shutil.copy(boot_cart, carts / name)
+        out = root / "out"
+        done = sweep_run(probe, fixture_dir, carts, out,
+                         ["--require-quiet-control"], jobs="2")
+        assert done.returncode == 0, (
+            f"colliding stems: sweep exited {done.returncode}\n"
+            f"{done.stdout}\n{done.stderr}")
+        _, cases = read_results(out)
+        assert {case["cartridge"] for case in cases} == {"a b.ngc", "a_b.ngc"}, (
+            f"results.tsv cartridges = {[case['cartridge'] for case in cases]}")
+        dirs = sorted(path.name for path in (out / "cases").iterdir())
+        assert len(dirs) == 2 and len(set(dirs)) == 2, (
+            f"case directories = {dirs}, expected two distinct names")
 
 
 def test_plant_and_guards(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart):
@@ -141,6 +173,7 @@ def main(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart=None):
     test_audio_rung(sweep)
     test_audio_stats(sweep)
     test_case_name(sweep)
+    test_case_dir_unique(sweep)
     test_change_counts(sweep)
     test_run_missing_capture(sweep)
 
@@ -188,6 +221,8 @@ def main(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart=None):
         f"lag3-witness.ngc input-changes={lag3['input-changes']}")
     assert lag3["control-rung"] == "quiet", (
         f"lag3-witness.ngc control-rung={lag3['control-rung']}")
+
+    test_colliding_case_names(probe, fixture_dir, boot_cart)
 
     if control_active_cart is not None:
         test_plant_and_guards(probe, fixture_dir, boot_cart, lag3_cart,
