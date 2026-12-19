@@ -10,9 +10,10 @@
     fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #expr); exit(1); \
 } } while (0)
 
-enum { CART_SIZE = 512 * 1024 };
+enum { CART_SIZE = 512 * 1024, BATCH_SHORT, BATCH_OVER };
 
 static unsigned short_returns, audio_calls;
+static unsigned batch_mode = BATCH_SHORT;
 static size_t offered;
 static bool sample_fallback;
 static char record[256];
@@ -53,7 +54,7 @@ static size_t short_batch(const int16_t *data, size_t frames)
     CHECK(data);
     offered = frames;
     ++audio_calls;
-    return frames / 2;
+    return batch_mode == BATCH_OVER ? frames + 100 : frames / 2;
 }
 
 int main(int argc, char **argv)
@@ -73,9 +74,38 @@ int main(int argc, char **argv)
     CHECK(retro_load_game(&game));
     retro_run();
     CHECK(offered == 611);
-    CHECK(short_returns >= 1);
+    CHECK(short_returns == 1);
     CHECK(!sample_fallback);
     CHECK(audio_calls == 1);
+    CHECK(strstr(record, "offered=611 consumed=305"));
+
+    /* A second short frame in the same load adds no record. */
+    unsigned before = audio_calls;
+    retro_run();
+    CHECK(audio_calls == before + 1);
+    CHECK(short_returns == 1);
+    CHECK(!sample_fallback);
+
+    /* An over-return is full consumption: no record, no underflow. */
+    retro_unload_game();
+    batch_mode = BATCH_OVER;
+    CHECK(retro_load_game(&game));
+    before = audio_calls;
+    retro_run();
+    CHECK(audio_calls == before + 1);
+    CHECK(short_returns == 1);
+    CHECK(!sample_fallback);
+
+    /* A reload resets the one-shot flag, so the next load records once. */
+    retro_unload_game();
+    batch_mode = BATCH_SHORT;
+    CHECK(retro_load_game(&game));
+    before = audio_calls;
+    retro_run();
+    CHECK(audio_calls == before + 1);
+    CHECK(short_returns == 2);
+    CHECK(!sample_fallback);
+
     retro_unload_game();
     retro_deinit();
     free(cart);

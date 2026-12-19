@@ -470,7 +470,7 @@ void retro_run(void)
     }
     if (audio_batch) {
         size_t consumed = audio_batch(frame.stereo, frame.audio_frames);
-        if (frame.audio_frames && consumed < frame.audio_frames)
+        if (frame.audio_frames != 0 && consumed < frame.audio_frames)
             log_short_audio(consumed, frame.audio_frames);
         /* The unconsumed remainder is dropped and never re-delivered. */
     } else if (audio) {
