@@ -23,7 +23,9 @@ permissions:
 jobs:
   package:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # 85 s on https://github.com/szTheory/geosatchel/actions/runs/50537685692:
+    # max(5, ceil(85 * 1.5 / 60)) = 5.
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:

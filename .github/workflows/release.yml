@@ -12,7 +12,23 @@ permissions:
 jobs:
   linux:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Documented exception: release.yml is tag-only and has no recorded run, so
+    # the basis is the sum of its measured constituent steps, 831 s:
+    #   checkout (package run) 1 s
+    #   check-public-tree.sh --history HEAD (private-paths run) 0 s
+    #   Build and verify the native and SDK diagnostic (diagnostic run) 93 s
+    #   Run the tests under AddressSanitizer and UBSan (diagnostic run) 658 s
+    #   package-preview.sh (package run) 78 s
+    #   Verify the extracted archive (package run) 0 s
+    #   Load the packaged core (package run) 1 s
+    # max(5, ceil(831 * 1.5 / 60)) = 21.
+    # The two release-only steps, git merge-base --is-ancestor and
+    # upload-artifact, have no measured counterpart; they are excluded from the
+    # sum and the 1.5x margin plus the 5-minute floor absorb them.
+    # Runs: https://github.com/szTheory/geosatchel/actions/runs/50537685682
+    #       https://github.com/szTheory/geosatchel/actions/runs/50537685692
+    #       https://github.com/szTheory/geosatchel/actions/runs/50537685736
+    timeout-minutes: 21
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -32,6 +48,8 @@ jobs:
           if-no-files-found: error
 
   platforms:
+    # A reusable-workflow call cannot carry a job time budget, so this job
+    # inherits the measured platforms.yml macos and windows values instead.
     uses: ./.github/workflows/platforms.yml
 
   publish:
@@ -39,6 +57,9 @@ jobs:
     # Runs even when a gate failed or was skipped, so that it can fail loudly.
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
+    # 5-minute floor: no measured counterpart exists for gh release create,
+    # because release.yml is tag-only and has no recorded run; no preview-tag
+    # run is cited. max(5, ceil(0 * 1.5 / 60)) = 5.
     timeout-minutes: 5
     permissions:
       contents: write
