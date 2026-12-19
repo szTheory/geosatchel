@@ -23,6 +23,8 @@ jobs:
       - run: tools/check.sh
       - run: tools/check-sanitizers.sh
       - run: mkdir "$RUNNER_TEMP/out" && tools/package-preview.sh . "$GITHUB_SHA" "$RUNNER_TEMP/out"
+      - run: (cd "$RUNNER_TEMP/out" && sha256sum -c ./*.sha256)
+      - run: tools/check-package.sh "$RUNNER_TEMP/out"/*.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: preview
