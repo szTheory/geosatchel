@@ -53,6 +53,12 @@ if(BUILD_TESTING)
     add_dependencies(gs-libretro-runahead-test gs-fixtures)
     add_test(NAME runahead COMMAND gs-libretro-runahead-test "${fixture_dir}" "${runahead_save}"
         "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}")
+    add_executable(gs-libretro-info-test "${PROJECT_SOURCE_DIR}/tests/libretro-info.c")
+    target_include_directories(gs-libretro-info-test PRIVATE "${retro_include}")
+    target_link_libraries(gs-libretro-info-test PRIVATE geosatchel-libretro)
+    gs_c_target(gs-libretro-info-test)
+    add_test(NAME libretro-info COMMAND gs-libretro-info-test
+        "${CMAKE_CURRENT_SOURCE_DIR}/geosatchel_libretro.info")
 endif()
 
 if(BUILD_TESTING AND UNIX)
