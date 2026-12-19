@@ -61,13 +61,14 @@ def test_case_name(sweep):
 
 
 def test_case_dir_unique(sweep):
-    # These stems sanitize to the same name; the directory names must not.
-    stems = ["a b", "a_b", "Foo", "foo"]
-    names = [sweep.case_dir(stem) for stem in stems]
-    assert len(set(names)) == len(stems), f"case directories collide: {names}"
-    for stem, name in zip(stems, names):
-        assert name.startswith(sweep.case_name(stem)), (
-            f"case_dir({stem!r}) = {name!r} lost the sanitized stem")
+    # These names sanitize to the same directory name; the directories must not.
+    # The last pair shares a stem, which is why the digest covers the suffix too.
+    names = ["a b.ngc", "a_b.ngc", "Foo.ngc", "foo.ngc", "game.ngc", "game.ngp"]
+    dirs = [sweep.case_dir(name) for name in names]
+    assert len(set(dirs)) == len(names), f"case directories collide: {dirs}"
+    for name, dirname in zip(names, dirs):
+        assert dirname.startswith(sweep.case_name(Path(name).stem)), (
+            f"case_dir({name!r}) = {dirname!r} lost the sanitized stem")
 
 
 def test_change_counts(sweep):

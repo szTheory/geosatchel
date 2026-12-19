@@ -75,15 +75,16 @@ def case_name(stem):
     return re.sub(r"[^A-Za-z0-9._-]", "_", stem).lstrip(".") or "_"
 
 
-def case_dir(stem):
-    """A unique case directory name for a cartridge stem.
+def case_dir(name):
+    """A unique case directory name for a cartridge file name.
 
-    Sanitizing alone can map two different stems to one name (`a b` and
-    `a_b`, or `Foo` and `foo` on a case-insensitive filesystem), so a short
-    digest of the full stem keeps every case's captures in its own directory.
+    Sanitizing alone can map two different names to one directory (`a b.ngc`
+    and `a_b.ngc`, `Foo.ngc` and `foo.ngc` on a case-insensitive filesystem,
+    or `game.ngc` and `game.ngp`, which share a stem), so a short digest of
+    the full file name keeps every case's captures in its own directory.
     """
-    digest = hashlib.sha256(stem.encode("utf-8")).hexdigest()[:8]
-    return f"{case_name(stem)}-{digest}"
+    digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:8]
+    return f"{case_name(Path(name).stem)}-{digest}"
 
 
 def changed(frames):
@@ -127,7 +128,7 @@ def probe_run(probe, system, cart, capture, save, calls, every, scripted, audio)
 
 
 def run(probe, system, cart, out, calls=CALLS, every=EVERY):
-    case = out / "cases" / case_dir(cart.stem)
+    case = out / "cases" / case_dir(cart.name)
     shutil.rmtree(case, ignore_errors=True)
     case.mkdir(parents=True)
     scripted = ",".join(f"{p}:{p + 4}:a" for p in PRESSES if p + 4 <= calls)
