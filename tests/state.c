@@ -8,12 +8,15 @@
     fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
 
 /* A digest of the picture, sound and time of the next frames. */
+static unsigned audio_seen;
+
 static uint64_t play(gs_machine *machine, unsigned frames)
 {
     uint64_t hash = UINT64_C(14695981039346656037);
     for (unsigned i = 0; i < frames; ++i) {
         gs_frame frame;
         CHECK(gs_run_frame(machine, i & 2 ? GS_A : 0, &frame) == GS_OK);
+        audio_seen += frame.audio_frames;
         for (size_t p = 0; p < GS_WIDTH * GS_HEIGHT * 3; ++p)
             hash = (hash ^ frame.rgb24[p]) * UINT64_C(1099511628211);
         for (size_t s = 0; s < frame.audio_frames * 2; ++s)
@@ -56,6 +59,9 @@ int main(int argc, char **argv)
     CHECK(gs_load_diagnostic(machine, cart, sizeof(cart)) == GS_OK); /* content reload */
     play(machine, 3);
     CHECK(play(machine, 8) == fresh);
+    /* The digest covers audio, and the reload baseline is the initial boot. */
+    CHECK(audio_seen > 0);
+    CHECK(fresh == first);
 
     /* A damaged, short or foreign state changes nothing. */
     CHECK(gs_state_save(machine, again, bytes) == GS_OK);
