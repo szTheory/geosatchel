@@ -12,7 +12,7 @@ change the recorded ratio.
 
 The category map is applied in this order; the first match wins:
 
-verification: `tests/`, `.github/workflows/`, `.githooks/`, `tools/check-*`,
+verification: `tests/`, `.github/workflows/`, `.githooks/`, `tools/check*`,
   `tools/test-public-tree.sh`, `tools/libretro-probe.c`, `tools/package-check.c`,
   `tools/sweep.py`, `tools/line-ratio.py`, `tools/ci-budgets.py`
 source: `src/`, `include/`, `adapters/`, `sdk/`, remaining `tools/*.c`,
@@ -46,7 +46,7 @@ def category(path):
     """Classify a repository-relative path by the documented map and precedence."""
     if path.startswith(VERIFICATION_PREFIXES):
         return "verification"
-    if path.startswith("tools/check-") or path in VERIFICATION_TOOLS:
+    if path.startswith("tools/check") or path in VERIFICATION_TOOLS:
         return "verification"
     if path.startswith(SOURCE_PREFIXES):
         return "source"

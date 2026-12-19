@@ -15,6 +15,7 @@ FIXTURES = {
     "README.md": b"r\n",
     ".gitignore": b"g\n",
     "tools/sweep.py": b"s1\ns2\n",
+    "tools/check.sh": b"c1\nc2\n",
     "tools/libretro-probe.c": b"p1\np2\np3\np4\n",
     "sdk/web-player/index.html": b"h\n",
     "CMakeLists.txt": b"c\n",
@@ -31,6 +32,7 @@ def load_tool():
 def test_category(tool):
     cases = {
         "tests/b.py": "verification",
+        "tools/check.sh": "verification",
         "tools/check-fuzz.sh": "verification",
         "tools/test-public-tree.sh": "verification",
         "tools/libretro-probe.c": "verification",
@@ -99,11 +101,11 @@ def test_counts(repo, sha):
     assert done.stdout.splitlines()[0] == f"commit\t{sha}", (
         f"first line = {done.stdout.splitlines()[0]!r}, expected commit\\t{sha}")
     assert got_sha == sha, f"reported sha = {got_sha!r}, expected {sha!r}"
-    assert rows["source"] == (3, 5, "31.2"), f"source = {rows['source']}"
-    assert rows["verification"] == (3, 8, "50.0"), f"verification = {rows['verification']}"
-    assert rows["docs"] == (2, 2, "12.5"), f"docs = {rows['docs']}"
-    assert rows["other"] == (1, 1, "6.2"), f"other = {rows['other']}"
-    assert rows["total"] == (9, 16, "100.0"), f"total = {rows['total']}"
+    assert rows["source"] == (3, 5, "27.8"), f"source = {rows['source']}"
+    assert rows["verification"] == (4, 10, "55.6"), f"verification = {rows['verification']}"
+    assert rows["docs"] == (2, 2, "11.1"), f"docs = {rows['docs']}"
+    assert rows["other"] == (1, 1, "5.6"), f"other = {rows['other']}"
+    assert rows["total"] == (10, 18, "100.0"), f"total = {rows['total']}"
 
 
 def test_commit_versus_working_tree(repo, sha):
@@ -112,12 +114,12 @@ def test_commit_versus_working_tree(repo, sha):
     at_commit = run_tool(repo, "--commit", "HEAD")
     got_sha, rows = parse(at_commit.stdout)
     assert got_sha == sha
-    assert rows["source"] == (3, 5, "31.2"), (
+    assert rows["source"] == (3, 5, "27.8"), (
         f"--commit HEAD source = {rows['source']}, expected the committed 3 files/5 lines")
     working = run_tool(repo)
     working_sha, rows = parse(working.stdout)
     assert working_sha == sha
-    assert rows["source"] == (3, 12, "52.2"), (
+    assert rows["source"] == (3, 12, "48.0"), (
         f"working-tree source = {rows['source']}, expected 3 files/12 lines")
 
 
