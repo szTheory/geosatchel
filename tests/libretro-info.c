@@ -1,5 +1,7 @@
 #include <libretro.h>
 
+#include "geosatchel.h"
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -52,13 +54,20 @@ static bool info_value(const char *path, const char *key, char *out, size_t cap)
         ++cursor;
         while (*cursor == ' ' || *cursor == '\t')
             ++cursor;
-        if (*cursor != '"')
-            continue;
-        ++cursor;
-        char *end = strchr(cursor, '"');
-        if (!end)
-            continue;
-        size_t value_length = (size_t)(end - cursor);
+        size_t value_length;
+        if (*cursor == '"') {
+            ++cursor;
+            char *end = strchr(cursor, '"');
+            if (!end)
+                continue;
+            value_length = (size_t)(end - cursor);
+        } else {
+            /* RetroArch also accepts unquoted values (firmware_count = 1). */
+            char *end = cursor;
+            while (*end && *end != ' ' && *end != '\t')
+                ++end;
+            value_length = (size_t)(end - cursor);
+        }
         if (value_length >= cap) {
             fclose(file);
             return false;
@@ -120,6 +129,12 @@ int main(int argc, char **argv)
     CHECK(strcmp(value, "neo_geo_pocket") == 0);
     CHECK(info_value(path, "core_options", value, sizeof value));
     CHECK(strcmp(value, "true") == 0);
+    CHECK(info_value(path, "firmware_count", value, sizeof value));
+    CHECK(strcmp(value, "1") == 0);
+    CHECK(info_value(path, "firmware0_path", value, sizeof value));
+    CHECK(strcmp(value, GS_FIRMWARE_NAME) == 0);
+    CHECK(info_value(path, "firmware0_opt", value, sizeof value));
+    CHECK(strcmp(value, "false") == 0);
 
     CHECK(retro_api_version() == RETRO_API_VERSION);
     retro_set_environment(frontend);
@@ -153,6 +168,6 @@ int main(int argc, char **argv)
 
     CHECK(!info_has_prefix(path, "geosatchel_"));
 
-    puts("libretro-info: .info matches identity, extensions and five options");
+    puts("libretro-info: .info matches identity, extensions, firmware and five options");
     return 0;
 }

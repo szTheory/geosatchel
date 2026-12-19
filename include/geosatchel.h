@@ -5,6 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* The boot firmware filename the libretro host looks for in the system
+   directory. Kept here so the core and its .info parity tests cannot drift. */
+#define GS_FIRMWARE_NAME "geosatchel-boot.bios"
+
 enum {
     GS_WIDTH = 160,
     GS_HEIGHT = 152,

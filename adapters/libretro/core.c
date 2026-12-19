@@ -277,7 +277,7 @@ static gs_status load_external_firmware(gs_machine *candidate, const struct retr
                                         uint8_t **firmware, size_t *firmware_bytes)
 {
     const char *system_dir = NULL;
-    static const char suffix[] = "/geosatchel-boot.bios";
+    static const char suffix[] = "/" GS_FIRMWARE_NAME;
     if (!environment(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &system_dir) ||
         !system_dir || !system_dir[0])
         return GS_NO_FIRMWARE;

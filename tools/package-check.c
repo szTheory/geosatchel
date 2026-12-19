@@ -177,13 +177,20 @@ static bool info_value(const char *path, const char *key, char *out, size_t cap)
         ++cursor;
         while (*cursor == ' ' || *cursor == '\t')
             ++cursor;
-        if (*cursor != '"')
-            continue;
-        ++cursor;
-        char *end = strchr(cursor, '"');
-        if (!end)
-            continue;
-        size_t value_length = (size_t)(end - cursor);
+        size_t value_length;
+        if (*cursor == '"') {
+            ++cursor;
+            char *end = strchr(cursor, '"');
+            if (!end)
+                continue;
+            value_length = (size_t)(end - cursor);
+        } else {
+            /* RetroArch also accepts unquoted values (firmware_count = 1). */
+            char *end = cursor;
+            while (*end && *end != ' ' && *end != '\t')
+                ++end;
+            value_length = (size_t)(end - cursor);
+        }
         if (value_length >= cap) {
             fclose(file);
             return false;
@@ -291,6 +298,12 @@ int main(int argc, char **argv)
     CHECK(strcmp(value, "0.1.0-dev") == 0);
     CHECK(info_value(info_path, "core_options", value, sizeof value));
     CHECK(strcmp(value, "true") == 0);
+    CHECK(info_value(info_path, "firmware_count", value, sizeof value));
+    CHECK(strcmp(value, "1") == 0);
+    CHECK(info_value(info_path, "firmware0_path", value, sizeof value));
+    CHECK(strcmp(value, GS_FIRMWARE_NAME) == 0);
+    CHECK(info_value(info_path, "firmware0_opt", value, sizeof value));
+    CHECK(strcmp(value, "false") == 0);
     CHECK(!info_has_prefix(info_path, "geosatchel_"));
 
     init();
