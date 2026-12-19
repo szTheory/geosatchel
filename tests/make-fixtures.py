@@ -255,6 +255,25 @@ def lag_pair(cart, delay, flash=False):
     return cart
 
 
+def control_active_pair():
+    """Cycle the backdrop palette every vblank with no input.
+
+    The sweep's matched control must stay quiet on every authored fixture but
+    this one, so `--plant control-active` has a real change to detect.
+    """
+    bios, cart = boot_pair()
+    cart = progress_pair(cart)
+    irq = bytearray(bytes.fromhex("c1 e0 83 3a 01"))  # LD A,($83e0); SUB (mem),1
+    jump = len(irq)
+    irq += bytes((0x6E, 0))                            # JR NZ, done
+    irq += store(0x83E0, 0xFF)                         # reset the backdrop cycle
+    done = len(irq)
+    irq[jump + 1] = (done - (jump + 2)) & 0xFF
+    irq += b"\x07"                                     # RETI
+    cart[0x200:0x200 + len(irq)] = irq
+    return bios, cart
+
+
 if __name__ == "__main__":
     (root := Path(sys.argv[1])).mkdir(parents=True, exist_ok=True)
     (root / "color-diagnostic.ngc").write_bytes(diagnostic())
@@ -269,6 +288,7 @@ if __name__ == "__main__":
     (root / "lag3-witness.ngc").write_bytes(lag_pair(progress_pair(cart), 3))
     (root / "lag6-witness.ngc").write_bytes(lag_pair(progress_pair(cart), 6))
     (root / "flash-lag3-witness.ngc").write_bytes(lag_pair(progress_pair(cart), 3, flash=True))
+    (root / "control-active.ngc").write_bytes(control_active_pair()[1])
     full_cart = cart + b"\xff" * len(cart)
     (root / "progress-8mbit-witness.ngc").write_bytes(progress_pair(full_cart, 0x2fa100))
     for name, copies, slot, base in (("16mbit", 4, 0x3fa100, 0x200000),

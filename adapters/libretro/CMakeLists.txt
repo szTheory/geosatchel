@@ -69,7 +69,7 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/geosatchel_libretro.info")
     add_test(NAME sweep COMMAND Python3::Interpreter
         "${PROJECT_SOURCE_DIR}/tests/sweep.test.py" "$<TARGET_FILE:gs-libretro-probe>"
-        "${fixture_dir}" "${boot_cart}" "${lag3_cart}")
+        "${fixture_dir}" "${boot_cart}" "${lag3_cart}" "${control_active_cart}")
 endif()
 
 if(BUILD_TESTING AND UNIX)

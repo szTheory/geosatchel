@@ -92,7 +92,7 @@ def test_run_missing_capture(sweep):
         assert (out / "cases" / "_").is_dir(), "case directory out/cases/_ was not created"
 
 
-def main(probe, fixture_dir, boot_cart, lag3_cart):
+def main(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart=None):
     sweep = load_sweep()
     test_audio_rung(sweep)
     test_audio_stats(sweep)
