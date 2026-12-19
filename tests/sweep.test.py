@@ -92,6 +92,50 @@ def test_run_missing_capture(sweep):
         assert (out / "cases" / "_").is_dir(), "case directory out/cases/_ was not created"
 
 
+def sweep_run(probe, fixture_dir, carts, out, extra):
+    build = Path(probe).resolve().parents[2]
+    return subprocess.run(
+        [sys.executable, "-I", str(tools_path), "--build", str(build),
+         "--system", str(fixture_dir), "--carts", str(carts), "--out", str(out),
+         "--calls", "1050", "--capture-every", "525", "--jobs", "1", *extra],
+        capture_output=True, text=True)
+
+
+def test_plant_and_guards(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart):
+    with tempfile.TemporaryDirectory(prefix="geosatchel-sweep-guards-") as root:
+        root = Path(root)
+        positive = root / "positive"
+        positive.mkdir()
+        for cart in (boot_cart, lag3_cart):
+            shutil.copy(cart, positive / Path(cart).name)
+        plant_carts = root / "plant"
+        plant_carts.mkdir()
+        shutil.copy(control_active_cart, plant_carts / Path(control_active_cart).name)
+        empty = root / "empty"
+        empty.mkdir()
+        cases = [
+            ("plant-active", plant_carts, ["--plant", "control-active"], 1,
+             "sweep: plant control-active control active"),
+            ("zero-cases", empty, [], 2, "sweep: no cases ran"),
+            ("wrong-count", positive, ["--expect-cases", "3"], 2,
+             "sweep: expected 3 cases, ran 2"),
+            ("count-ok", positive,
+             ["--expect-cases", "2", "--require-quiet-control"], 0, None),
+            ("quiet-control", plant_carts, ["--require-quiet-control"], 1,
+             "sweep: control active for control-active.ngc"),
+            ("quiet-plant", positive, ["--plant", "boot-witness"], 3,
+             "sweep: plant boot-witness stayed quiet"),
+        ]
+        for name, carts, extra, expected, marker in cases:
+            done = sweep_run(probe, fixture_dir, carts, root / name, extra)
+            assert done.returncode == expected, (
+                f"{name}: sweep exited {done.returncode}, expected {expected}\n"
+                f"{done.stdout}\n{done.stderr}")
+            if marker is not None:
+                assert marker in done.stderr, (
+                    f"{name}: missing {marker!r} in stderr\n{done.stderr}")
+
+
 def main(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart=None):
     sweep = load_sweep()
     test_audio_rung(sweep)
@@ -144,6 +188,10 @@ def main(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart=None):
         f"lag3-witness.ngc input-changes={lag3['input-changes']}")
     assert lag3["control-rung"] == "quiet", (
         f"lag3-witness.ngc control-rung={lag3['control-rung']}")
+
+    if control_active_cart is not None:
+        test_plant_and_guards(probe, fixture_dir, boot_cart, lag3_cart,
+                              control_active_cart)
 
 
 if __name__ == "__main__":

@@ -315,6 +315,20 @@ the control's own changes never stand in for the input response.
 `sweep: control active for <cartridge>` for each case whose control changed
 within the run; without the flag an active control is reported but not fatal.
 
+`--expect-cases N` fails unless exactly N cartridges match. A directory with no
+matching cartridge exits 2 with `sweep: no cases ran`, and a different count
+exits 2 with `sweep: expected N cases, ran M`, so an accidentally empty corpus
+is an error instead of a silent pass.
+
+`--plant NAME` proves the classifier itself fails on a known-active control.
+The authored `control-active.ngc` fixture cycles its backdrop palette every
+vblank with no input. The sweep requires a matched cartridge whose stem is
+NAME; otherwise it exits 2 with `sweep: plant NAME missing`. If that case's
+control is active it prints `sweep: plant NAME control active` and exits 1; if
+the control stayed quiet it prints `sweep: plant NAME stayed quiet` and exits
+3, so both outcomes are distinguishable. The plant check applies independently
+of `--require-quiet-control`.
+
 `--calls` sets the run length (default 4200, 1 through 36000) and
 `--capture-every` sets the checkpoint interval (default 525). `--calls` must be
 above the one-call Power press and a multiple of `--capture-every`.

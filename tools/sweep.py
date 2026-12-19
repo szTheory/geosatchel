@@ -227,6 +227,10 @@ def main():
                         help="capture every Nth call")
     parser.add_argument("--require-quiet-control", action="store_true",
                         help="fail when a case's no-input control changes within the run")
+    parser.add_argument("--expect-cases", type=int, default=None,
+                        help="fail unless exactly this many cartridges match")
+    parser.add_argument("--plant", default="",
+                        help="fail unless this case's no-input control is active")
     args = parser.parse_args()
     if not 1 <= args.calls <= 36000:
         parser.error("--calls must be between 1 and 36000")
@@ -240,8 +244,17 @@ def main():
     probe = (args.build / "adapters/libretro/gs-libretro-probe").resolve()
     carts = sorted(p.resolve() for p in args.carts.iterdir()
                    if p.suffix.lower() in (".ngc", ".ngp") and args.match in p.name)
-    if not probe.is_file() or not carts:
-        parser.error("need a built probe and at least one .ngc or .ngp cartridge")
+    if not probe.is_file():
+        parser.error("need a built probe")
+    if not carts:
+        print("sweep: no cases ran", file=sys.stderr)
+        return 2
+    if args.expect_cases is not None and args.expect_cases != len(carts):
+        print(f"sweep: expected {args.expect_cases} cases, ran {len(carts)}", file=sys.stderr)
+        return 2
+    if args.plant and not any(cart.stem == args.plant for cart in carts):
+        print(f"sweep: plant {args.plant} missing", file=sys.stderr)
+        return 2
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
 
@@ -260,6 +273,13 @@ def main():
     (out / "results.tsv").write_text("\n".join(lines) + "\n")
     contact_sheets(out, results, args.calls, args.capture_every)
     print("\n".join(lines))
+    if args.plant:
+        planted = next(r for r in results if r["cart"].stem == args.plant)
+        if planted["control_rung"] == "quiet":
+            print(f"sweep: plant {args.plant} stayed quiet", file=sys.stderr)
+            return 3
+        print(f"sweep: plant {args.plant} control active", file=sys.stderr)
+        return 1
     if args.require_quiet_control:
         active = [r["cart"].name for r in results if r["control_rung"] == "active"]
         for name in active:
