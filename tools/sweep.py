@@ -249,7 +249,8 @@ def main():
     parser.add_argument("--carts", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--match", default="", help="only carts whose name contains this")
-    parser.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 1))
+    parser.add_argument("--jobs", type=int, default=min(6, os.cpu_count() or 1),
+                        help="concurrent cases (default: min(6, cpu count))")
     parser.add_argument("--calls", type=int, default=CALLS,
                         help="calls per run, 1 through 36000")
     parser.add_argument("--capture-every", type=int, default=EVERY,
@@ -267,6 +268,8 @@ def main():
         parser.error("--calls must be above the Power press")
     if args.capture_every < 1:
         parser.error("--capture-every must be positive")
+    if args.jobs < 1:
+        parser.error("--jobs must be positive")
     if args.calls % args.capture_every:
         parser.error("--calls must be a multiple of --capture-every")
 

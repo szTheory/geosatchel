@@ -113,6 +113,22 @@ def test_run_missing_capture(sweep):
             "case directory out/cases/<sanitized>-<digest> was not created")
 
 
+def test_jobs_validation():
+    with tempfile.TemporaryDirectory(prefix="geosatchel-sweep-jobs-") as root:
+        root = Path(root)
+        for jobs in ("0", "-1"):
+            done = subprocess.run(
+                [sys.executable, "-I", str(tools_path), "--build", str(root),
+                 "--system", str(root), "--carts", str(root), "--out", str(root),
+                 "--jobs", jobs],
+                capture_output=True, text=True)
+            assert done.returncode == 2, (
+                f"--jobs {jobs}: sweep exited {done.returncode}, expected 2\n"
+                f"{done.stderr}")
+            assert "--jobs must be positive" in done.stderr, (
+                f"--jobs {jobs}: stderr = {done.stderr!r}")
+
+
 def test_probe_clears_ambient_inputs(sweep):
     # Scripted inputs are per-run and must not leak into the control, while
     # core-option overrides apply to both runs.
@@ -252,6 +268,7 @@ def main(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart=None):
     test_case_dir_unique(sweep)
     test_change_counts(sweep)
     test_run_missing_capture(sweep)
+    test_jobs_validation()
     test_probe_clears_ambient_inputs(sweep)
 
     build = Path(probe).resolve().parents[2]
