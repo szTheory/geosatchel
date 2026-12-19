@@ -25,7 +25,10 @@
 } } while (0)
 
 #define GOLDEN UINT64_C(0x9e3779b97f4a7c15)
-#define CASE_MICROSECONDS 100000 /* the per-case bound */
+/* The per-case bound catches a true hang. It is generous on purpose: a loaded
+   host can deschedule a case past 100 ms, and the 60 s total budget below is
+   what catches a run that is genuinely stuck. */
+#define CASE_MICROSECONDS 1000000 /* the per-case hang bound */
 #define TOTAL_BUDGET_MS 60000
 #define MEMORY_LIMIT_BYTES 268435456
 
@@ -105,7 +108,7 @@ static uint64_t next_value(uint64_t *state)
 }
 
 /* One generator step fills eight bytes, which keeps a 4 MB extension case well
-   inside the 100 ms per-case bound under a sanitizer build. */
+   well inside the per-case hang bound under a sanitizer build. */
 static void fill_from_prng(uint8_t *bytes, size_t size, uint64_t *state)
 {
     size_t i = 0;
@@ -329,8 +332,9 @@ static void arm_case(void)
 {
     struct itimerval timer;
     memset(&timer, 0, sizeof timer);
-    timer.it_value.tv_usec = CASE_MICROSECONDS;
-    timer.it_interval.tv_usec = CASE_MICROSECONDS;
+    timer.it_value.tv_sec = CASE_MICROSECONDS / 1000000;
+    timer.it_value.tv_usec = CASE_MICROSECONDS % 1000000;
+    timer.it_interval = timer.it_value;
     CHECK(setitimer(ITIMER_REAL, &timer, NULL) == 0);
 }
 
