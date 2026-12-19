@@ -12,7 +12,10 @@ permissions:
 jobs:
   diagnostic:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Provisional 20 minutes: the 10-minute budget cancelled run 50536482846 after
+    # check.sh (1m42s) and check-sanitizers.sh (8m29s) left the fuzz step no room.
+    # Plan 35-05 sets the final value from a successful measured run.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
