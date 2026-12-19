@@ -305,7 +305,11 @@ The input and control rungs come from the pair of runs. The control run omits
 the scripted input but keeps `GS_PROBE_POWER_AT`, so the console still boots
 with no buttons pressed. `control-changes` counts adjacent control checkpoints
 that differ, and `control-rung` is `quiet` when that count is zero and
-`active` otherwise. `input-changes` counts checkpoints present in both runs
+`active` otherwise. A control process that exits non-zero or writes no
+checkpoints is a case failure: `result` reports `control harness failure,
+exit N` (or `no frames`) and `control-rung` is `failed`, so a control that
+never ran cannot pass as a quiet one. `input-changes` counts checkpoints
+present in both runs
 where the scripted frame differs from the control frame, and `input-rung` is
 `responded` when that count is positive, `no response` when it is zero and the
 control is quiet, and `unattributed` when the control moved. Comparing the
@@ -313,7 +317,9 @@ pair is what makes a one-time reaction before the first checkpoint visible;
 the control's own changes never stand in for the input response.
 `--require-quiet-control` makes the sweep exit 1 and print
 `sweep: control active for <cartridge>` for each case whose control changed
-within the run; without the flag an active control is reported but not fatal.
+within the run, and `sweep: control failed for <cartridge>` for each case
+whose control process failed; without the flag an active control is reported
+but not fatal.
 
 `--expect-cases N` fails unless exactly N cartridges match. A directory with no
 matching cartridge exits 2 with `sweep: no cases ran`, and a different count

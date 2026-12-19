@@ -84,7 +84,16 @@ def test_run_missing_capture(sweep):
     with tempfile.TemporaryDirectory(prefix="geosatchel-run-") as root:
         root = Path(root)
         probe = root / "fake-probe"
-        probe.write_text("#!/bin/sh\nexit 0\n")
+        # Write one checkpoint so the control is a valid quiet run; omit the
+        # audio file so the input run exercises the missing-capture path.
+        probe.write_text(
+            "#!/bin/sh\n"
+            'if [ -n "$GS_PROBE_CAPTURE_DIRECTORY" ]; then\n'
+            '  out="$GS_PROBE_CAPTURE_DIRECTORY/case-1-frame-525.ppm"\n'
+            "  printf 'P6\\n160 152\\n255\\n' > \"$out\"\n"
+            "  head -c 72960 /dev/zero >> \"$out\"\n"
+            "fi\n"
+            "exit 0\n")
         probe.chmod(0o755)
         carts = root / "carts"
         carts.mkdir()
@@ -131,6 +140,41 @@ def test_colliding_case_names(probe, fixture_dir, boot_cart):
         dirs = sorted(path.name for path in (out / "cases").iterdir())
         assert len(dirs) == 2 and len(set(dirs)) == 2, (
             f"case directories = {dirs}, expected two distinct names")
+
+
+def test_control_failure(fixture_dir, boot_cart):
+    # The fake probe succeeds only for the scripted input run, so the control
+    # exits 1 without writing checkpoints. That must be a case failure, not a
+    # quiet control.
+    with tempfile.TemporaryDirectory(prefix="geosatchel-sweep-control-") as root:
+        root = Path(root)
+        build = root / "build"
+        probe_dir = build / "adapters" / "libretro"
+        probe_dir.mkdir(parents=True)
+        probe = probe_dir / "gs-libretro-probe"
+        probe.write_text(
+            '#!/bin/sh\nif [ -n "$GS_PROBE_INPUT" ]; then exit 0; fi\nexit 1\n')
+        probe.chmod(0o755)
+        carts = root / "carts"
+        carts.mkdir()
+        shutil.copy(boot_cart, carts / "case.ngc")
+        out = root / "out"
+        done = subprocess.run(
+            [sys.executable, "-I", str(tools_path), "--build", str(build),
+             "--system", str(fixture_dir), "--carts", str(carts), "--out", str(out),
+             "--calls", "1050", "--capture-every", "525", "--jobs", "1",
+             "--require-quiet-control"],
+            capture_output=True, text=True)
+        assert done.returncode == 1, (
+            f"failed control: sweep exited {done.returncode}, expected 1\n"
+            f"{done.stdout}\n{done.stderr}")
+        assert "sweep: control failed for case.ngc" in done.stderr, (
+            f"stderr = {done.stderr!r}")
+        _, cases = read_results(out)
+        assert cases[0]["result"] == "control harness failure, exit 1", (
+            f"result = {cases[0]['result']!r}")
+        assert cases[0]["control-rung"] == "failed", (
+            f"control-rung = {cases[0]['control-rung']!r}")
 
 
 def test_plant_and_guards(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart):
@@ -223,6 +267,7 @@ def main(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart=None):
         f"lag3-witness.ngc control-rung={lag3['control-rung']}")
 
     test_colliding_case_names(probe, fixture_dir, boot_cart)
+    test_control_failure(fixture_dir, boot_cart)
 
     if control_active_cart is not None:
         test_plant_and_guards(probe, fixture_dir, boot_cart, lag3_cart,

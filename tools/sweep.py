@@ -139,6 +139,7 @@ def run(probe, system, cart, out, calls=CALLS, every=EVERY):
         logs[name] = (log, code)
 
     log, code = logs["input"]
+    control_log, control_code = logs["control"]
     frames = capture_frames(captures["input"])
     control_frames = capture_frames(captures["control"])
     colors = {n: len({px[i:i + 3] for i in range(0, len(px), 3)}) for n, px in frames.items()}
@@ -163,7 +164,20 @@ def run(probe, system, cart, out, calls=CALLS, every=EVERY):
         audio_rung_name = audio_rung(audio_rms, audio_peak)
 
     control_changes = changed(control_frames)
-    control_rung_name = "quiet" if control_changes == 0 else "active"
+    if control_code != 0:
+        control_failure = f"control harness failure, exit {control_code}"
+    elif not control_frames:
+        control_failure = "control harness failure, no frames"
+    else:
+        control_failure = None
+    if control_failure and result in ("completed", "audio capture missing"):
+        # A control that never produced a usable run is a case failure, not a
+        # quiet control: otherwise the quiet-control and plant gates are
+        # vacuous. Keep an input-side failure (load refusal, guest fault) when
+        # one was already reported.
+        result = control_failure
+    control_rung_name = ("failed" if control_failure else
+                         "quiet" if control_changes == 0 else "active")
     input_changes = paired_changes(frames, control_frames)
     if input_changes > 0:
         input_rung_name = "responded"
@@ -289,13 +303,19 @@ def main():
         if planted["control_rung"] == "quiet":
             print(f"sweep: plant {args.plant} stayed quiet", file=sys.stderr)
             return 3
+        if planted["control_rung"] == "failed":
+            print(f"sweep: plant {args.plant} control failed", file=sys.stderr)
+            return 2
         print(f"sweep: plant {args.plant} control active", file=sys.stderr)
         return 1
     if args.require_quiet_control:
         active = [r["cart"].name for r in results if r["control_rung"] == "active"]
+        failed = [r["cart"].name for r in results if r["control_rung"] == "failed"]
         for name in active:
             print(f"sweep: control active for {name}", file=sys.stderr)
-        if active:
+        for name in failed:
+            print(f"sweep: control failed for {name}", file=sys.stderr)
+        if active or failed:
             return 1
     completed = sum(r["result"] == "completed" for r in results)
     print(f"\n{completed} of {len(results)} completed {args.calls} frames without a fault")
