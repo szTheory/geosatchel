@@ -247,8 +247,12 @@ static case_input mutate_case(cartridge_kind kind, const uint8_t *seed_buffer, s
         /* An unmutated seed at its exact size reaches the load path. */
         input.size = seed_bytes;
     } else if (variant == 1) {
-        /* One byte either side of a geometry size exercises the size gate. */
-        input.size = (next_value(&state) & 1) ? seed_bytes + 1 : seed_bytes - 1;
+        /* One byte either side of every geometry size exercises the size gate;
+           the choice is independent of the seed's own size. */
+        static const size_t geometry[] = {GS_CART_BYTES, GS_CART_8MBIT_BYTES,
+                                          GS_CART_16MBIT_BYTES, GS_CART_32MBIT_BYTES};
+        size_t base = geometry[(case_index / 16u) % 4u];
+        input.size = (next_value(&state) & 1) ? base + 1 : base - 1;
     } else {
         input.size = declared_size(kind, case_index, seed_bytes);
     }
