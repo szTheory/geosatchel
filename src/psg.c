@@ -112,7 +112,7 @@ void gs_audio_sample(gs_machine *machine, int16_t *stereo)
         psg->blocked[side] = input - psg->input[side] +
                              psg->blocked[side] * DC_POLE / 32768;
         psg->input[side] = input;
-        int value = (on ? tone : 0) + psg->blocked[side];
+        int value = on ? tone + psg->blocked[side] : 0;
         stereo[side] = (int16_t)(value > 32767 ? 32767 : value < -32768 ? -32768 : value);
     }
 }

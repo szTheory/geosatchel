@@ -1110,6 +1110,7 @@ static void sound_chip(gs_machine *machine)
     CHECK(edges[1] > 600);
     /* The DAC is heard on its own side, and a held level fades out. */
     CHECK(gs_reset(machine) == GS_OK);
+    machine->run.io[0xb8] = 0x55;
     int16_t stereo[2];
     gs_bus_write(machine, 0xa2, 0xff);
     gs_audio_sample(machine, stereo);
