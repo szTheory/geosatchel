@@ -879,6 +879,9 @@ static void run_save_open(const char *name, const char *directory, unsigned case
     uint8_t *seed_file = malloc(SAVE_FILE_BYTES);
     CHECK(seed_file != NULL);
     build_save_seed(machine, root, cart, GS_CART_BYTES, &save, seed_file, SAVE_FILE_BYTES);
+    /* The seed build leaves the programmed flash in the machine. Restore the
+       fixture so a later successful restore is observable, not a no-op. */
+    CHECK(gs_flash_restore(machine, cart, GS_CART_BYTES) == GS_OK);
 
     unsigned first = single ? case_index : 0;
     unsigned count = single ? 1u : cases;
@@ -905,9 +908,11 @@ static void run_save_open(const char *name, const char *directory, unsigned case
         disarm_case();
         timeout_message_length = 0;
         crash_message_length = 0;
-        /* The untouched seed proves gs_flash_restore is reached. */
-        if (index % 4u == 0)
+        /* The untouched seed proves gs_flash_restore is reached and applied. */
+        if (index % 4u == 0) {
             CHECK(opened);
+            CHECK(machine->cart[0x10000] == 0xfe);
+        }
         gs_save_close(&candidate);
         ++cases_run;
         free(input.bytes);
