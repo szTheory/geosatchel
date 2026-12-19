@@ -281,9 +281,9 @@ Keep private media and logs out of the source tree.
 
 ## Corpus sweep
 
-`tools/sweep.py` runs every cartridge in a directory through the probe, one
-process and one empty save directory each, pressing Power once and then A at
-fixed calls:
+`tools/sweep.py` runs every cartridge in a directory through the probe twice,
+one process and one empty save directory per run, pressing Power once in both
+and A at fixed calls in the scripted run only:
 
 ```sh
 cmake -S . -B .local/sweep/build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON
@@ -300,6 +300,20 @@ the peak is 0, `quiet` when the RMS is below 256, `audible` when the RMS is at
 least 256, and `hot` when the peak is above 29491. A case with no capture
 reports `audio-rung` `missing` and fails, and each case captures into a fresh
 `input/` directory so a reused case cannot read a stale capture.
+
+The input and control rungs come from the pair of runs. The control run omits
+the scripted input but keeps `GS_PROBE_POWER_AT`, so the console still boots
+with no buttons pressed. `control-changes` counts adjacent control checkpoints
+that differ, and `control-rung` is `quiet` when that count is zero and
+`active` otherwise. `input-changes` counts checkpoints present in both runs
+where the scripted frame differs from the control frame, and `input-rung` is
+`responded` when that count is positive, `no response` when it is zero and the
+control is quiet, and `unattributed` when the control moved. Comparing the
+pair is what makes a one-time reaction before the first checkpoint visible;
+the control's own changes never stand in for the input response.
+`--require-quiet-control` makes the sweep exit 1 and print
+`sweep: control active for <cartridge>` for each case whose control changed
+within the run; without the flag an active control is reported but not fatal.
 
 `--calls` sets the run length (default 4200, 1 through 36000) and
 `--capture-every` sets the checkpoint interval (default 525). `--calls` must be

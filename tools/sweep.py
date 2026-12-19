@@ -4,12 +4,15 @@
     python3 -I tools/sweep.py --build .local/sweep/build \\
         --system SYSTEM-DIR --carts CART-DIR --out .local/sweep/results
 
-Each cartridge runs in its own process with an empty save directory. Two facts
-are reported separately: how far the cartridge got (what its picture was doing)
+Each cartridge runs twice, each in its own process with an empty save
+directory: once with the scripted A presses and once as a matched no-input
+control that keeps the Power press so the console still boots. Two facts are
+reported separately: how far the cartridge got (what its picture was doing)
 and whether the run completed without a load refusal or guest fault. The audio
 columns report the integer RMS and peak of the run's capture and the rung those
-values fall in. None of this says the game is playable; look at the contact
-sheets for that.
+values fall in. The input columns compare the scripted checkpoints against the
+control, and the control columns report the control's own activity. None of
+this says the game is playable; look at the contact sheets for that.
 
 Keep cartridges, firmware and results under .local/ or outside the checkout.
 """
@@ -72,33 +75,61 @@ def case_name(stem):
     return re.sub(r"[^A-Za-z0-9._-]", "_", stem).lstrip(".") or "_"
 
 
+def changed(frames):
+    """Adjacent checkpoint pairs that differ: a run's own activity."""
+    keys = sorted(frames)
+    return sum(frames[a] != frames[b] for a, b in zip(keys, keys[1:]))
+
+
+def paired_changes(input_frames, control_frames):
+    """Checkpoints where the scripted run differs from the matched control."""
+    return sum(input_frames[n] != control_frames[n]
+               for n in input_frames.keys() & control_frames.keys())
+
+
+def capture_frames(capture):
+    return {int(path.stem.rsplit("-", 1)[1]): read_ppm(path)
+            for path in capture.glob("case-1-frame-*.ppm")}
+
+
+def probe_run(probe, system, cart, capture, save, calls, every, scripted, audio):
+    """One probe process writing its checkpoints into `capture`."""
+    env = dict(os.environ, GS_PROBE_CALLS=str(calls), GS_PROBE_POWER_AT=str(POWER_AT),
+               GS_PROBE_CAPTURE_EVERY=str(every), GS_PROBE_SAVE_DIRECTORY=save,
+               GS_PROBE_CAPTURE_DIRECTORY=str(capture))
+    env.pop("GS_PROBE_INPUT", None)
+    env.pop("GS_PROBE_AUDIO_FILE", None)
+    if scripted:
+        env["GS_PROBE_INPUT"] = scripted
+    if audio:
+        env["GS_PROBE_AUDIO_FILE"] = str(audio)
+    try:
+        done = subprocess.run([probe, system, cart], env=env, capture_output=True,
+                              text=True, errors="replace", timeout=300)
+        return done.stdout + done.stderr, done.returncode
+    except subprocess.TimeoutExpired:
+        return "timeout\n", "timeout"
+
+
 def run(probe, system, cart, out, calls=CALLS, every=EVERY):
     case = out / "cases" / case_name(cart.stem)
     shutil.rmtree(case, ignore_errors=True)
     case.mkdir(parents=True)
-    capture = case / "input"
-    capture.mkdir()
     scripted = ",".join(f"{p}:{p + 4}:a" for p in PRESSES if p + 4 <= calls)
-    with tempfile.TemporaryDirectory() as save:
-        env = dict(os.environ, GS_PROBE_CALLS=str(calls), GS_PROBE_POWER_AT=str(POWER_AT),
-                   GS_PROBE_CAPTURE_EVERY=str(every), GS_PROBE_SAVE_DIRECTORY=save,
-                   GS_PROBE_CAPTURE_DIRECTORY=str(capture),
-                   GS_PROBE_AUDIO_FILE=str(capture / "audio.raw"))
-        if scripted:
-            env["GS_PROBE_INPUT"] = scripted
-        else:
-            env.pop("GS_PROBE_INPUT", None)
-        try:
-            done = subprocess.run([probe, system, cart], env=env, capture_output=True,
-                                  text=True, errors="replace", timeout=300)
-            log, code = done.stdout + done.stderr, done.returncode
-        except subprocess.TimeoutExpired:
-            log, code = "timeout\n", "timeout"
-    (case / "run.log").write_text(log)
+    captures = {"input": case / "input", "control": case / "control"}
+    logs = {}
+    for name, capture in captures.items():
+        capture.mkdir()
+        with tempfile.TemporaryDirectory() as save:
+            audio = capture / "audio.raw" if name == "input" else None
+            log, code = probe_run(probe, system, cart, capture, save, calls, every,
+                                  scripted if name == "input" else "", audio)
+        (case / ("run.log" if name == "input" else "control.log")).write_text(log)
+        logs[name] = (log, code)
 
-    frames = {}
-    for path in capture.glob("case-1-frame-*.ppm"):
-        frames[int(path.stem.rsplit("-", 1)[1])] = read_ppm(path)
+    log, code = logs["input"]
+    frames = capture_frames(captures["input"])
+    control_frames = capture_frames(captures["control"])
     colors = {n: len({px[i:i + 3] for i in range(0, len(px), 3)}) for n, px in frames.items()}
     refused = re.search(r"load refused \(status (\d+)\)", log)
     fault = re.search(r"frame failed status=\d+ frame=(\d+).*?cpu=(\S+) pc=(\S+) opcode=(\S+)", log)
@@ -111,7 +142,7 @@ def run(probe, system, cart, out, calls=CALLS, every=EVERY):
     else:
         result = "completed"
 
-    stats = audio_stats(capture / "audio.raw")
+    stats = audio_stats(captures["input"] / "audio.raw")
     if stats is None:
         result = "audio capture missing"
         audio_rms = audio_peak = 0
@@ -119,6 +150,16 @@ def run(probe, system, cart, out, calls=CALLS, every=EVERY):
     else:
         audio_rms, audio_peak = stats
         audio_rung_name = audio_rung(audio_rms, audio_peak)
+
+    control_changes = changed(control_frames)
+    control_rung_name = "quiet" if control_changes == 0 else "active"
+    input_changes = paired_changes(frames, control_frames)
+    if input_changes > 0:
+        input_rung_name = "responded"
+    elif control_rung_name == "quiet":
+        input_rung_name = "no response"
+    else:
+        input_rung_name = "unattributed"
 
     pictured = [n for n in sorted(frames) if colors[n] > 1]
     distinct = len({frames[n] for n in pictured})
@@ -135,7 +176,9 @@ def run(probe, system, cart, out, calls=CALLS, every=EVERY):
     final = hashlib.sha256(frames[calls]).hexdigest()[:16] if calls in frames else "-"
     return dict(cart=cart, kib=cart.stat().st_size // 1024, progress=progress,
                 result=result, final=final, frames=frames, audio_rms=audio_rms,
-                audio_peak=audio_peak, audio_rung=audio_rung_name)
+                audio_peak=audio_peak, audio_rung=audio_rung_name,
+                input_changes=input_changes, input_rung=input_rung_name,
+                control_changes=control_changes, control_rung=control_rung_name)
 
 
 def write_png(path, width, height, rows):
@@ -182,6 +225,8 @@ def main():
                         help="calls per run, 1 through 36000")
     parser.add_argument("--capture-every", type=int, default=EVERY,
                         help="capture every Nth call")
+    parser.add_argument("--require-quiet-control", action="store_true",
+                        help="fail when a case's no-input control changes within the run")
     args = parser.parse_args()
     if not 1 <= args.calls <= 36000:
         parser.error("--calls must be between 1 and 36000")
@@ -205,13 +250,22 @@ def main():
             lambda c: run(probe, args.system.resolve(), c, out, args.calls, args.capture_every),
             carts))
 
-    lines = ["cartridge\tKiB\tprogress\tresult\tfinal-frame\taudio-rms\taudio-peak\taudio-rung"]
+    lines = ["cartridge\tKiB\tprogress\tresult\tfinal-frame\taudio-rms\taudio-peak\taudio-rung"
+             "\tinput-changes\tinput-rung\tcontrol-changes\tcontrol-rung"]
     lines += ["\t".join((r["cart"].name, str(r["kib"]), r["progress"], r["result"], r["final"],
-                         str(r["audio_rms"]), str(r["audio_peak"]), r["audio_rung"]))
+                         str(r["audio_rms"]), str(r["audio_peak"]), r["audio_rung"],
+                         str(r["input_changes"]), r["input_rung"],
+                         str(r["control_changes"]), r["control_rung"]))
               for r in results]
     (out / "results.tsv").write_text("\n".join(lines) + "\n")
     contact_sheets(out, results, args.calls, args.capture_every)
     print("\n".join(lines))
+    if args.require_quiet_control:
+        active = [r["cart"].name for r in results if r["control_rung"] == "active"]
+        for name in active:
+            print(f"sweep: control active for {name}", file=sys.stderr)
+        if active:
+            return 1
     completed = sum(r["result"] == "completed" for r in results)
     print(f"\n{completed} of {len(results)} completed {args.calls} frames without a fault")
     return 0 if completed == len(results) else 1

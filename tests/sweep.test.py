@@ -59,6 +59,17 @@ def test_case_name(sweep):
         assert got == expected, f"case_name({stem!r}) = {got!r}, expected {expected!r}"
 
 
+def test_change_counts(sweep):
+    static = {525: b"a", 1050: b"a"}
+    moving = {525: b"a", 1050: b"b"}
+    assert sweep.changed(static) == 0, f"changed(static) = {sweep.changed(static)}"
+    assert sweep.changed(moving) == 1, f"changed(moving) = {sweep.changed(moving)}"
+    assert sweep.paired_changes(static, static) == 0
+    assert sweep.paired_changes(moving, static) == 1
+    # Only checkpoints present in both runs are compared.
+    assert sweep.paired_changes({525: b"a"}, {1050: b"a"}) == 0
+
+
 def test_run_missing_capture(sweep):
     with tempfile.TemporaryDirectory(prefix="geosatchel-run-") as root:
         root = Path(root)
@@ -86,6 +97,7 @@ def main(probe, fixture_dir, boot_cart, lag3_cart):
     test_audio_rung(sweep)
     test_audio_stats(sweep)
     test_case_name(sweep)
+    test_change_counts(sweep)
     test_run_missing_capture(sweep)
 
     build = Path(probe).resolve().parents[2]
@@ -99,13 +111,15 @@ def main(probe, fixture_dir, boot_cart, lag3_cart):
         done = subprocess.run(
             [sys.executable, "-I", str(tools_path), "--build", str(build),
              "--system", str(fixture_dir), "--carts", str(carts), "--out", str(out),
-             "--calls", "1050", "--capture-every", "525", "--jobs", "1"],
+             "--calls", "1050", "--capture-every", "525", "--jobs", "1",
+             "--require-quiet-control"],
             capture_output=True, text=True)
         assert done.returncode == 0, (
             f"sweep exited {done.returncode}\n{done.stdout}\n{done.stderr}")
         header, cases = read_results(out)
 
-    for column in ("audio-rms", "audio-peak", "audio-rung"):
+    for column in ("audio-rms", "audio-peak", "audio-rung",
+                   "input-changes", "input-rung", "control-changes", "control-rung"):
         assert column in header, f"results.tsv header lacks {column}: {header}"
     by_name = {case["cartridge"]: case for case in cases}
 
@@ -116,10 +130,20 @@ def main(probe, fixture_dir, boot_cart, lag3_cart):
         f"boot-witness.ngc audio-rung={boot['audio-rung']}")
     assert boot["final-frame"] != "-", (
         f"boot-witness.ngc final-frame={boot['final-frame']}")
+    assert boot["input-rung"] == "no response", (
+        f"boot-witness.ngc input-rung={boot['input-rung']}")
+    assert boot["control-rung"] == "quiet", (
+        f"boot-witness.ngc control-rung={boot['control-rung']}")
 
     lag3 = by_name["lag3-witness.ngc"]
     assert lag3["audio-rung"] == "silent", (
         f"lag3-witness.ngc audio-rung={lag3['audio-rung']}")
+    assert lag3["input-rung"] == "responded", (
+        f"lag3-witness.ngc input-rung={lag3['input-rung']}")
+    assert int(lag3["input-changes"]) > 0, (
+        f"lag3-witness.ngc input-changes={lag3['input-changes']}")
+    assert lag3["control-rung"] == "quiet", (
+        f"lag3-witness.ngc control-rung={lag3['control-rung']}")
 
 
 if __name__ == "__main__":
