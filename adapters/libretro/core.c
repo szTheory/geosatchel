@@ -422,6 +422,7 @@ void retro_reset(void)
 {
     if (machine && gs_reset(machine) == GS_OK) {
         frame_failure_logged = false;
+        audio_short_logged = false;
         start_console(machine);
     }
 }
