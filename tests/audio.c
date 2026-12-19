@@ -39,6 +39,66 @@ static void silence(gs_machine *m)
     }
 }
 
+/* The integer mean of the side-0 squares over `samples` frames. The ordering
+   of mean-square is the ordering of RMS, so no square root or libm is needed. */
+static uint64_t mean_square(gs_machine *m, unsigned samples)
+{
+    int16_t stereo[2];
+    uint64_t sum = 0;
+    for (unsigned i = 0; i < samples; ++i) {
+        step_sample(m, stereo);
+        sum += (uint64_t)((int64_t)stereo[0] * stereo[0]);
+    }
+    return sum / samples;
+}
+
+/* Three 1 kHz tones plus white noise, with the chip enabled. */
+static void tones(gs_machine *m)
+{
+    fresh(m);
+    m->run.io[0xb8] = 0x55;
+    for (unsigned voice = 0; voice < 3; ++voice) {
+        gs_psg_write(m, 0, (uint8_t)(0x80 | voice << 5));
+        gs_psg_write(m, 0, 6); /* period 96 */
+    }
+    gs_psg_write(m, 1, 0xe4); /* white noise */
+}
+
+/* AUDIO-02: loudness must not fall as attenuation rises from 15 (mute) to 0. */
+static void loudness(gs_machine *m)
+{
+    tones(m);
+    uint64_t previous = 0, loudest = 0;
+    for (int step = 15; step >= 0; --step) {
+        for (unsigned voice = 0; voice < 4; ++voice)
+            attenuation(m, voice, (unsigned)step);
+        uint64_t energy = mean_square(m, GS_AUDIO_RATE);
+        CHECK(energy >= previous);
+        previous = energy;
+        if (step == 0)
+            loudest = energy;
+    }
+    CHECK(loudest > 0);
+}
+
+/* AUDIO-02: at one attenuation, the DAC on/off path follows the same ordering. */
+static void dac_pair(gs_machine *m)
+{
+    tones(m);
+    for (unsigned voice = 0; voice < 4; ++voice)
+        attenuation(m, voice, 0);
+    uint64_t dac_off_ms = mean_square(m, GS_AUDIO_RATE);
+
+    tones(m);
+    for (unsigned voice = 0; voice < 4; ++voice)
+        attenuation(m, voice, 0);
+    m->run.io[0xa2] = m->run.io[0xa3] = 0xff;
+    uint64_t dac_on_ms = mean_square(m, GS_AUDIO_RATE);
+
+    CHECK(dac_off_ms > 0);
+    CHECK(dac_on_ms >= dac_off_ms);
+}
+
 int main(void)
 {
     gs_machine *m = gs_create();
@@ -67,6 +127,9 @@ int main(void)
     for (unsigned voice = 0; voice < 4; ++voice)
         attenuation(m, voice, 15);
     silence(m);
+
+    loudness(m);
+    dac_pair(m);
 
     gs_destroy(m);
     puts("Audio properties: passed.");
