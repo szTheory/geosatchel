@@ -15,6 +15,8 @@ target_link_libraries(geosatchel-libretro PRIVATE geosatchel)
 gs_c_target(geosatchel-libretro)
 install(TARGETS geosatchel-libretro LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/libretro"
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/libretro")
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/geosatchel_libretro.info"
+    DESTINATION "${CMAKE_INSTALL_LIBDIR}/libretro")
 
 if(UNIX)
     set(digest_revision ee59aae281ff2d21a157c5aa2377197994fec559)
@@ -78,4 +80,12 @@ if(BUILD_TESTING AND UNIX)
     add_test(NAME save-restart-32mbit COMMAND Python3::Interpreter
         "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
         "${fixture_dir}" "${progress_32mbit_cart}" 4 0x3fa100)
+endif()
+
+if(BUILD_TESTING AND UNIX)
+    add_executable(gs-package-check "${PROJECT_SOURCE_DIR}/tools/package-check.c")
+    target_include_directories(gs-package-check PRIVATE "${retro_include}"
+        "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
+    target_link_libraries(gs-package-check PRIVATE ${CMAKE_DL_LIBS})
+    gs_c_target(gs-package-check)
 endif()
