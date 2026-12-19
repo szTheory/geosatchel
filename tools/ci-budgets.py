@@ -11,8 +11,9 @@ Each job prints `name`, its `startedAt`-`completedAt` interval in seconds and
 interval is the measurement, never the queue-inclusive run total. A job whose
 timestamps are missing or null prints `ci-budgets: incomplete job <name>` and
 makes the command exit 1, because a queued or cancelled job cannot set a
-timeout. With `--steps` each step that has both timestamps prints its job,
-step name and seconds in input order.
+timeout. A run with no jobs also exits 1, so an empty or mistyped run cannot be
+recorded as a valid measurement. With `--steps` each step that has both
+timestamps prints its job, step name and seconds in input order.
 
 The 1.5x margin is the locked Phase 35 decision: a whole-minute ceiling with a
 5-minute floor, so the cushion scales with the job.
@@ -95,6 +96,9 @@ def main():
     args = parser.parse_args()
 
     jobs = load_run(args).get("jobs") or []
+    if not jobs:
+        print("ci-budgets: no jobs in run", file=sys.stderr)
+        return 1
     try:
         rows = step_rows(jobs) if args.steps else job_rows(jobs)
     except IncompleteJob as incomplete:

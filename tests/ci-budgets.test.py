@@ -80,6 +80,16 @@ def test_incomplete_job():
         f"stderr = {done.stderr!r}")
 
 
+def test_empty_run():
+    for payload in ({"jobs": []}, {}):
+        done = run_cli(payload)
+        assert done.returncode == 1, (
+            f"empty run exit {done.returncode}, expected 1 for {payload}")
+        assert "ci-budgets: no jobs in run" in done.stderr, (
+            f"stderr = {done.stderr!r}")
+        assert done.stdout == "", f"empty run printed rows: {done.stdout!r}"
+
+
 def test_steps_output():
     payload = {"jobs": [
         {"name": "diagnostic", "startedAt": "2026-12-19T10:00:00Z",
@@ -106,6 +116,7 @@ def main():
     test_job_seconds(tool)
     test_job_output()
     test_incomplete_job()
+    test_empty_run()
     test_steps_output()
 
 
