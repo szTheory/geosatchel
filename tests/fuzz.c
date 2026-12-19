@@ -81,6 +81,10 @@ static size_t target_count;
 static struct timespec run_start;
 static char timeout_message[192];
 static volatile sig_atomic_t timeout_message_length;
+static char crash_message[192];
+static volatile sig_atomic_t crash_message_length;
+static char plant_message[128];
+static volatile sig_atomic_t plant_message_length;
 
 /* splitmix64: fixed, portable and stateless between cases. The libc random
    number generator and the wall clock are never used for case bytes. */
@@ -144,6 +148,25 @@ static void cleanup_temp_dir(const char *file_path, const char *directory)
 {
     CHECK(unlink(file_path) == 0);
     CHECK(rmdir(directory) == 0);
+}
+
+/* Maps a buffer whose declared size spills one byte into a PROT_NONE guard
+   page, so a parser that reads every declared byte takes a fatal signal. The
+   accessible region is declared_bytes - 1 bytes and starts at guard -
+   accessible; a read of the last declared byte faults. */
+static uint8_t *guard_input(size_t declared_bytes)
+{
+    CHECK(declared_bytes > 0);
+    long page = sysconf(_SC_PAGESIZE);
+    CHECK(page > 0);
+    size_t accessible = declared_bytes - 1;
+    size_t pages = (accessible + (size_t)page - 1) / (size_t)page + 1;
+    uint8_t *base = mmap(NULL, pages * (size_t)page, PROT_READ | PROT_WRITE,
+                         MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    CHECK(base != MAP_FAILED);
+    uint8_t *guard = base + (pages - 1) * (size_t)page;
+    CHECK(mprotect(guard, (size_t)page, PROT_NONE) == 0);
+    return guard - accessible;
 }
 
 /* The documented flash program sequence marks the cartridge changed, so the
@@ -335,12 +358,156 @@ static void apply_memory_limit(void)
 #endif
 }
 
+/* The fatal-signal handler for a corpus crash: format the attribution before
+   the call, then write and re-raise with only async-signal-safe calls. It is
+   not installed under ASan so ASan's own report is not replaced. */
+static void report_failure(const char *target, unsigned case_index)
+{
+    int length = snprintf(crash_message, sizeof crash_message,
+                          "fuzz: crash target=%s seed=%llu case=%u\n",
+                          target, (unsigned long long)g_seed, case_index);
+    CHECK(length > 0 && (size_t)length < sizeof crash_message);
+    crash_message_length = (sig_atomic_t)strlen(crash_message);
+}
+
+#if !defined(GS_ASAN)
+static void on_crash(int sig)
+{
+    if (crash_message_length > 0) {
+        ssize_t written = write(STDERR_FILENO, crash_message, (size_t)crash_message_length);
+        (void)written;
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+#endif
+
+/* A plant faults the parser on purpose; the marker names the target and is
+   formatted before the handler is installed. */
+static void on_plant_fault(int sig)
+{
+    if (plant_message_length > 0) {
+        ssize_t written = write(STDERR_FILENO, plant_message, (size_t)plant_message_length);
+        (void)written;
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void install_signal_handler(void (*handler)(int))
+{
+    static const int fatal[] = {SIGSEGV, SIGBUS, SIGILL, SIGFPE, SIGABRT};
+    struct sigaction action;
+    memset(&action, 0, sizeof action);
+    action.sa_handler = handler;
+    sigemptyset(&action.sa_mask);
+    for (size_t i = 0; i < sizeof fatal / sizeof fatal[0]; ++i)
+        CHECK(sigaction(fatal[i], &action, NULL) == 0);
+}
+
+static void install_plant_handlers(void)
+{
+    install_signal_handler(on_plant_fault);
+}
+
+static void install_crash_handler(void)
+{
+#if !defined(GS_ASAN)
+    install_signal_handler(on_crash);
+#endif
+}
+
+/* Each plant places a declared buffer so its last byte lies in a guard page and
+   then runs the target. The read of the last declared byte faults; if the
+   target returns instead, the plant is not detecting the malformed input. */
+static void plant_cartridge(const char *directory)
+{
+    uint8_t *firmware = load_fixture(directory, "geosatchel-boot.bios", GS_FIRMWARE_BYTES);
+    gs_machine *machine = gs_create();
+    CHECK(machine != NULL);
+    uint8_t *input = guard_input(GS_CART_BYTES);
+    /* Pass every validation check so the image copy reaches the guard. */
+    set_entry(input, GS_CART_BYTES, 0x200040u);
+    input[0x23] = 0x10;
+    (void)gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, input, GS_CART_BYTES);
+    gs_destroy(machine);
+    free(firmware);
+}
+
+static void plant_console(const char *directory)
+{
+    uint8_t *firmware = load_fixture(directory, "geosatchel-boot.bios", GS_FIRMWARE_BYTES);
+    uint8_t *cart = load_fixture(directory, "boot-witness.ngc", GS_CART_BYTES);
+    gs_machine *machine = gs_create();
+    CHECK(machine != NULL);
+    CHECK(gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, cart, GS_CART_BYTES) == GS_OK);
+    uint8_t *input = guard_input(GS_CONSOLE_BYTES);
+    /* Pass the header checks so the CPU copy reaches the guard. */
+    input[0] = 'G';
+    input[1] = 'S';
+    input[2] = 'C';
+    input[3] = 'S';
+    input[4] = GS_CONSOLE_VERSION;
+    input[5] = input[6] = input[7] = 0;
+    input[CONSOLE_IO_AT + 0xb8] = 0xaa;
+    input[CONSOLE_IO_AT + 0xb9] = 0xaa;
+    (void)gs_console_restore(machine, input, GS_CONSOLE_BYTES);
+    gs_destroy(machine);
+    free(firmware);
+    free(cart);
+}
+
+static void plant_save(const char *directory)
+{
+    uint8_t *firmware = load_fixture(directory, "geosatchel-boot.bios", GS_FIRMWARE_BYTES);
+    uint8_t *cart = load_fixture(directory, "boot-witness.ngc", GS_CART_BYTES);
+    gs_machine *machine = gs_create();
+    CHECK(machine != NULL);
+    CHECK(gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, cart, GS_CART_BYTES) == GS_OK);
+    /* The hash at save.c:82 runs before any path is allocated or file written,
+       so the fault leaves only this empty directory behind. */
+    char root[] = "/tmp/geosatchel-fuzz-plant-XXXXXX";
+    CHECK(mkdtemp(root) != NULL);
+    uint8_t *input = guard_input(GS_CART_BYTES);
+    gs_save save = {0};
+    (void)gs_save_open(&save, root, machine, input, GS_CART_BYTES);
+    gs_save_close(&save);
+    gs_destroy(machine);
+    free(firmware);
+    free(cart);
+}
+
+static void run_plant(const char *target, const char *directory)
+{
+    int length = snprintf(plant_message, sizeof plant_message,
+                          "fuzz: plant=%s faulted\n", target);
+    CHECK(length > 0 && (size_t)length < sizeof plant_message);
+    plant_message_length = (sig_atomic_t)strlen(plant_message);
+    install_plant_handlers();
+    if (strcmp(target, "cartridge") == 0)
+        plant_cartridge(directory);
+    else if (strcmp(target, "console") == 0)
+        plant_console(directory);
+    else
+        plant_save(directory);
+    fprintf(stderr, "fuzz: plant=%s did not fault\n", target);
+    exit(1);
+}
+
+static void check_zero_cases(void)
+{
+    if (!(cases_run > 0)) {
+        fputs("fuzz: no cases ran\n", stderr);
+        exit(1);
+    }
+}
+
 static void check_case_count(unsigned cases, bool single, size_t targets)
 {
     size_t expected = (single ? 1u : cases) * targets;
     /* Independent checks: a zero-case request cannot satisfy the expected
        count, and a skipped target cannot satisfy it either. */
-    CHECK(cases_run > 0);
+    check_zero_cases();
     CHECK(cases_run == expected);
 }
 
@@ -383,6 +550,7 @@ static void run_cartridge(const char *name, const char *directory, unsigned case
                               name, (unsigned long long)seed, index);
         CHECK(length > 0 && (size_t)length < sizeof timeout_message);
         timeout_message_length = (sig_atomic_t)strlen(timeout_message);
+        report_failure(name, index);
         arm_case();
         gs_status status = spec->kind == CARTRIDGE_COLOR ?
             gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, input.bytes, input.size) :
@@ -390,6 +558,7 @@ static void run_cartridge(const char *name, const char *directory, unsigned case
                                         input.bytes, input.size);
         disarm_case();
         timeout_message_length = 0;
+        crash_message_length = 0;
         (void)status; /* any status is survival; a crash or hang is the failure */
         ++cases_run;
         free(input.bytes);
@@ -522,10 +691,12 @@ static void run_console_restore(const char *name, const char *directory, unsigne
                               name, (unsigned long long)seed, index);
         CHECK(length > 0 && (size_t)length < sizeof timeout_message);
         timeout_message_length = (sig_atomic_t)strlen(timeout_message);
+        report_failure(name, index);
         arm_case();
         gs_status status = gs_console_restore(machine, input.bytes, input.size);
         disarm_case();
         timeout_message_length = 0;
+        crash_message_length = 0;
         /* The untouched seed proves the restore path is reached. */
         if (index % 4u == 0)
             CHECK(status == GS_OK);
@@ -613,10 +784,12 @@ static void run_console_file(const char *name, const char *directory, unsigned c
                               name, (unsigned long long)seed, index);
         CHECK(length > 0 && (size_t)length < sizeof timeout_message);
         timeout_message_length = (sig_atomic_t)strlen(timeout_message);
+        report_failure(name, index);
         arm_case();
         gs_console_read result = gs_console_load(&console, read_state);
         disarm_case();
         timeout_message_length = 0;
+        crash_message_length = 0;
         /* The untouched seed proves the digest-check path is reached. */
         if (index % 4u == 0)
             CHECK(result == GS_CONSOLE_READ);
@@ -725,10 +898,12 @@ static void run_save_open(const char *name, const char *directory, unsigned case
                               name, (unsigned long long)seed, index);
         CHECK(length > 0 && (size_t)length < sizeof timeout_message);
         timeout_message_length = (sig_atomic_t)strlen(timeout_message);
+        report_failure(name, index);
         arm_case();
         bool opened = gs_save_open(&candidate, root, machine, cart, GS_CART_BYTES);
         disarm_case();
         timeout_message_length = 0;
+        crash_message_length = 0;
         /* The untouched seed proves gs_flash_restore is reached. */
         if (index % 4u == 0)
             CHECK(opened);
@@ -763,7 +938,8 @@ static void run_targets(const char *directory, unsigned cases, bool single, unsi
 
 static void usage(const char *program)
 {
-    fprintf(stderr, "usage: %s <fixture-directory> [--seed N] [--cases N] [--case I]\n", program);
+    fprintf(stderr, "usage: %s <fixture-directory> [--seed N] [--cases N] [--case I] "
+                    "[--plant cartridge|console|save]\n", program);
 }
 
 int main(int argc, char **argv)
@@ -780,6 +956,7 @@ int main(int argc, char **argv)
     unsigned cases = 200;
     bool single = false;
     unsigned case_index = 0;
+    const char *plant = NULL;
     for (int i = 2; i < argc; ++i) {
         if (strcmp(argv[i], "--seed") == 0 && i + 1 < argc) {
             g_seed = strtoull(argv[++i], NULL, 10);
@@ -788,10 +965,24 @@ int main(int argc, char **argv)
         } else if (strcmp(argv[i], "--case") == 0 && i + 1 < argc) {
             single = true;
             case_index = (unsigned)strtoul(argv[++i], NULL, 10);
+        } else if (strcmp(argv[i], "--plant") == 0 && i + 1 < argc) {
+            plant = argv[++i];
+            if (strcmp(plant, "cartridge") != 0 && strcmp(plant, "console") != 0 &&
+                strcmp(plant, "save") != 0) {
+                usage(argv[0]);
+                return 2;
+            }
         } else {
             usage(argv[0]);
             return 2;
         }
+    }
+
+    /* Plant mode feeds one target a guard-page-backed input and never runs the
+       corpus or the count guard. */
+    if (plant != NULL) {
+        run_plant(plant, directory);
+        return 0;
     }
 
     struct sigaction action;
@@ -799,6 +990,7 @@ int main(int argc, char **argv)
     action.sa_handler = on_alarm;
     sigemptyset(&action.sa_mask);
     CHECK(sigaction(SIGALRM, &action, NULL) == 0);
+    install_crash_handler();
 
     apply_memory_limit();
     CHECK(clock_gettime(CLOCK_MONOTONIC, &run_start) == 0);
