@@ -126,6 +126,24 @@ def test_commit_versus_working_tree(repo, sha):
         f"working-tree source = {rows['source']}, expected 3 files/12 lines")
 
 
+def test_deleted_working_tree_file(repo, sha):
+    # git ls-files still lists tests/b.py after it is deleted from the working
+    # tree; the default mode must count it as zero lines, not crash.
+    (repo / "tests/b.py").unlink()
+    working = run_tool(repo)
+    field, working_sha, rows = parse(working.stdout)
+    assert field == "worktree", f"working-tree field = {field!r}"
+    assert working_sha == sha
+    assert rows["verification"] == (4, 8, "34.8"), (
+        f"deleted-file verification = {rows['verification']}, "
+        "expected the tracked file with 0 lines")
+    at_commit = run_tool(repo, "--commit", "HEAD")
+    field, _, rows = parse(at_commit.stdout)
+    assert field == "commit"
+    assert rows["verification"] == (4, 10, "55.6"), (
+        f"--commit HEAD verification = {rows['verification']}, expected 4 files/10 lines")
+
+
 def main():
     tool = load_tool()
     test_category(tool)
@@ -134,6 +152,7 @@ def main():
         sha = build_repo(repo)
         test_counts(repo, sha)
         test_commit_versus_working_tree(repo, sha)
+        test_deleted_working_tree_file(repo, sha)
 
 
 if __name__ == "__main__":

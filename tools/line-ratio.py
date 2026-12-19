@@ -8,7 +8,8 @@ Files are enumerated with `git ls-files` (or `git ls-tree -r` at `--commit`),
 so untracked files never count, and lines are counted with `splitlines()`, so a
 file without a trailing newline is not undercounted. With `--commit` each file
 is read through `git show <commit>:<path>`, so a working-tree edit cannot
-change the recorded ratio.
+change the recorded ratio. A tracked file deleted from the working tree is
+counted as zero lines rather than aborting the default mode.
 
 The category map is applied in this order; the first match wins:
 
@@ -85,7 +86,12 @@ def read_file(repo, path, commit):
         return subprocess.run(
             ["git", "-C", str(repo), "show", f"{commit}:{path}"],
             capture_output=True, check=True).stdout
-    return (Path(repo) / path).read_bytes()
+    target = Path(repo) / path
+    if not target.is_file():
+        # `git ls-files` still lists a tracked file deleted from the working
+        # tree. Count it as zero lines instead of aborting the measurement.
+        return b""
+    return target.read_bytes()
 
 
 def counts(repo, commit):
