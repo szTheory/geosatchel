@@ -82,6 +82,10 @@ def test_change_counts(sweep):
 
 
 def test_run_missing_capture(sweep):
+    if os.name == "nt":
+        # The fake probe is a POSIX shell script; the rest of this test drives
+        # the native probe and stays portable.
+        return
     with tempfile.TemporaryDirectory(prefix="geosatchel-run-") as root:
         root = Path(root)
         probe = root / "fake-probe"
@@ -130,6 +134,9 @@ def test_jobs_validation():
 
 
 def test_probe_clears_ambient_inputs(sweep):
+    if os.name == "nt":
+        # The fake probe is a POSIX shell script.
+        return
     # Scripted inputs are per-run and must not leak into the control, while
     # core-option overrides apply to both runs.
     with tempfile.TemporaryDirectory(prefix="geosatchel-probe-env-") as root:
@@ -191,6 +198,10 @@ def test_colliding_case_names(probe, fixture_dir, boot_cart):
 
 
 def test_control_failure(fixture_dir, boot_cart):
+    if os.name == "nt":
+        # The fake probe is a POSIX shell script; the rest of this test drives
+        # the native probe and stays portable.
+        return
     # The fake probe succeeds only for the scripted input run, so the control
     # exits 1 without writing checkpoints. That must be a case failure, not a
     # quiet control.
