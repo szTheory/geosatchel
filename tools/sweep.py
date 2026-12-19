@@ -108,7 +108,11 @@ def probe_run(probe, system, cart, capture, save, calls, every, scripted, audio)
     env = dict(os.environ, GS_PROBE_CALLS=str(calls), GS_PROBE_POWER_AT=str(POWER_AT),
                GS_PROBE_CAPTURE_EVERY=str(every), GS_PROBE_SAVE_DIRECTORY=save,
                GS_PROBE_CAPTURE_DIRECTORY=str(capture))
+    # Scripted inputs are per-run: the control must inherit none of them.
+    # GS_PROBE_VARIABLES (core-option overrides) intentionally stays on both
+    # runs, so the pair differs only in the scripted input.
     env.pop("GS_PROBE_INPUT", None)
+    env.pop("GS_PROBE_OPTION_RANGE", None)
     env.pop("GS_PROBE_AUDIO_FILE", None)
     if scripted:
         env["GS_PROBE_INPUT"] = scripted

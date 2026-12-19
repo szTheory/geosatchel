@@ -1,5 +1,6 @@
 """Drive the corpus sweep end to end and pin its audio classifier helpers."""
 import importlib.util
+import os
 import shutil
 import struct
 import subprocess
@@ -112,6 +113,37 @@ def test_run_missing_capture(sweep):
             "case directory out/cases/<sanitized>-<digest> was not created")
 
 
+def test_probe_clears_ambient_inputs(sweep):
+    # Scripted inputs are per-run and must not leak into the control, while
+    # core-option overrides apply to both runs.
+    with tempfile.TemporaryDirectory(prefix="geosatchel-probe-env-") as root:
+        root = Path(root)
+        record = root / "env.txt"
+        probe = root / "env-probe"
+        probe.write_text(
+            "#!/bin/sh\n"
+            f'printf "%s|%s" "${{GS_PROBE_OPTION_RANGE-unset}}" '
+            f'"${{GS_PROBE_VARIABLES-unset}}" > "{record}"\n')
+        probe.chmod(0o755)
+        capture = root / "capture"
+        capture.mkdir()
+        previous = {name: os.environ.get(name) for name in
+                    ("GS_PROBE_OPTION_RANGE", "GS_PROBE_VARIABLES")}
+        os.environ["GS_PROBE_OPTION_RANGE"] = "100:200"
+        os.environ["GS_PROBE_VARIABLES"] = "k=v"
+        try:
+            sweep.probe_run(probe, root / "system", root / "cart", capture,
+                            str(root / "save"), 1050, 525, "", None)
+        finally:
+            for name, value in previous.items():
+                if value is None:
+                    os.environ.pop(name, None)
+                else:
+                    os.environ[name] = value
+        assert record.read_text() == "unset|k=v", (
+            f"probe environment = {record.read_text()!r}")
+
+
 def sweep_run(probe, fixture_dir, carts, out, extra, jobs="1"):
     build = Path(probe).resolve().parents[2]
     return subprocess.run(
@@ -220,6 +252,7 @@ def main(probe, fixture_dir, boot_cart, lag3_cart, control_active_cart=None):
     test_case_dir_unique(sweep)
     test_change_counts(sweep)
     test_run_missing_capture(sweep)
+    test_probe_clears_ambient_inputs(sweep)
 
     build = Path(probe).resolve().parents[2]
     with tempfile.TemporaryDirectory(prefix="geosatchel-sweep-test-") as root:

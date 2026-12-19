@@ -303,7 +303,9 @@ reports `audio-rung` `missing` and fails, and each case captures into a fresh
 
 The input and control rungs come from the pair of runs. The control run omits
 the scripted input but keeps `GS_PROBE_POWER_AT`, so the console still boots
-with no buttons pressed. `control-changes` counts adjacent control checkpoints
+with no buttons pressed. Ambient `GS_PROBE_INPUT` and `GS_PROBE_OPTION_RANGE`
+are cleared from both runs; `GS_PROBE_VARIABLES` (core-option overrides)
+applies to both, so the pair differs only in the scripted input. `control-changes` counts adjacent control checkpoints
 that differ, and `control-rung` is `quiet` when that count is zero and
 `active` otherwise. A control process that exits non-zero or writes no
 checkpoints is a case failure: `result` reports `control harness failure,
