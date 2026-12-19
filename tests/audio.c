@@ -96,7 +96,8 @@ static void dac_pair(gs_machine *m)
     uint64_t dac_on_ms = mean_square(m, GS_AUDIO_RATE);
 
     CHECK(dac_off_ms > 0);
-    CHECK(dac_on_ms >= dac_off_ms);
+    /* Strict: equality would also hold if the DAC contributed nothing. */
+    CHECK(dac_on_ms > dac_off_ms);
 }
 
 /* AUDIO-03: three tones plus noise plus both DACs stays under 90% of full
