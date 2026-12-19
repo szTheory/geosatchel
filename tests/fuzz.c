@@ -752,9 +752,9 @@ static case_input console_file_case(const uint8_t *seed_file, unsigned index)
             input.bytes[offset] ^= (uint8_t)(next_value(&state) | 1u);
         }
         switch ((index / 4u) % 4u) {
-        case 0: input.bytes[0] ^= 1u; break; /* GSCS magic */
+        case 0: input.bytes[0] ^= 1u; break; /* GSCF magic */
         case 1: input.bytes[4] = (uint8_t)(GS_CONSOLE_VERSION + 1); break;
-        case 2: input.bytes[CONSOLE_IO_AT + 0xb8] = 0x55; break;
+        case 2: input.bytes[CONSOLE_FILE_HEADER + CONSOLE_IO_AT + 0xb8] = 0x55; break;
         default: input.bytes[input.size - 1] ^= 1u; break;
         }
     }
