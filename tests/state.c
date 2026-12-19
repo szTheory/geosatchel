@@ -49,6 +49,14 @@ int main(int argc, char **argv)
     CHECK(gs_load_diagnostic(other, cart, sizeof(cart)) == GS_OK);
     CHECK(gs_state_load(other, state, bytes) == GS_OK && play(other, 8) == first);
 
+    /* A content reload reproduces the fresh boot's picture, sound and time. */
+    CHECK(gs_load_diagnostic(machine, cart, sizeof(cart)) == GS_OK);
+    play(machine, 3);
+    uint64_t fresh = play(machine, 8);
+    CHECK(gs_load_diagnostic(machine, cart, sizeof(cart)) == GS_OK); /* content reload */
+    play(machine, 3);
+    CHECK(play(machine, 8) == fresh);
+
     /* A damaged, short or foreign state changes nothing. */
     CHECK(gs_state_save(machine, again, bytes) == GS_OK);
     static uint8_t before[1 << 20];
