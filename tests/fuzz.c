@@ -40,6 +40,17 @@ typedef struct {
     size_t size;
 } case_input;
 
+typedef enum { CARTRIDGE_COLOR, CARTRIDGE_ORIGINAL } cartridge_kind;
+
+/* The 4 MB seed joins the Color rotation for at most one case in eight. The
+   Original profile accepts only the 512 KB diagnostic. */
+typedef struct {
+    cartridge_kind kind;
+    const char *firmware_name;
+    const char *cart_name;
+    const char *big_cart_name; /* NULL when the target has one seed */
+} cartridge_spec;
+
 typedef void (*group_fn)(const char *name, const char *directory, unsigned cases, bool single,
                          unsigned case_index, uint64_t seed);
 
@@ -72,6 +83,18 @@ static uint64_t next_value(uint64_t *state)
     return value;
 }
 
+/* One generator step fills eight bytes, which keeps a 4 MB extension case well
+   inside the 100 ms per-case bound under a sanitizer build. */
+static void fill_from_prng(uint8_t *bytes, size_t size, uint64_t *state)
+{
+    size_t i = 0;
+    while (i < size) {
+        uint64_t value = next_value(state);
+        for (unsigned b = 0; b < 8 && i < size; ++b, ++i)
+            bytes[i] = (uint8_t)(value >> (8 * b));
+    }
+}
+
 static uint8_t *load_fixture(const char *directory, const char *name, size_t expected_bytes)
 {
     char path[1024];
@@ -87,12 +110,41 @@ static uint8_t *load_fixture(const char *directory, const char *name, size_t exp
     return buffer;
 }
 
+static void set_entry(uint8_t *bytes, size_t size, uint32_t entry)
+{
+    if (size < 0x20)
+        return;
+    bytes[0x1c] = (uint8_t)entry;
+    bytes[0x1d] = (uint8_t)(entry >> 8);
+    bytes[0x1e] = (uint8_t)(entry >> 16);
+    bytes[0x1f] = (uint8_t)(entry >> 24);
+}
+
+/* Most cases use an exact geometry size; the Original profile stays at 512 KB
+   apart from a small unsupported-geometry minority. */
+static size_t declared_size(cartridge_kind kind, unsigned case_index, size_t seed_bytes)
+{
+    if (kind == CARTRIDGE_COLOR) {
+        if (seed_bytes == GS_CART_32MBIT_BYTES)
+            return GS_CART_32MBIT_BYTES;
+        switch (case_index % 16u) {
+        case 3: return GS_CART_8MBIT_BYTES;
+        case 4: return GS_CART_16MBIT_BYTES;
+        case 5: return GS_CART_32MBIT_BYTES;
+        default: return GS_CART_BYTES;
+        }
+    }
+    if (case_index % 16u == 3)
+        return GS_CART_8MBIT_BYTES;
+    return GS_CART_BYTES;
+}
+
 /* Every byte of the result is determined by (seed, case): the seed is copied,
-   any extension beyond it is generated, then one to eight bytes change. The
-   declared size always equals the allocated size, so the harness never lies
-   about its buffer. */
-static case_input mutate_case(const uint8_t *seed_buffer, size_t seed_bytes, unsigned case_index,
-                              size_t out_capacity)
+   any extension beyond it is generated, then one to eight bytes change and the
+   target-specific fields are set. The declared size always equals the
+   allocated size, so the harness never lies about its buffer. */
+static case_input mutate_case(cartridge_kind kind, const uint8_t *seed_buffer, size_t seed_bytes,
+                              unsigned case_index, size_t out_capacity)
 {
     case_input input;
     uint64_t state = mix(g_seed ^ ((uint64_t)case_index * GOLDEN));
@@ -104,34 +156,71 @@ static case_input mutate_case(const uint8_t *seed_buffer, size_t seed_bytes, uns
         CHECK(input.size <= out_capacity);
         input.bytes = malloc(input.size);
         CHECK(input.bytes != NULL);
-        for (size_t i = 0; i < input.size; ++i)
-            input.bytes[i] = (uint8_t)next_value(&state);
+        fill_from_prng(input.bytes, input.size, &state);
         return input;
     }
 
-    if (variant == 1) {
-        /* One to eight bytes below or above the seed size. */
-        size_t delta = (size_t)(next_value(&state) % 8) + 1;
-        if (next_value(&state) & 1)
-            input.size = seed_bytes + delta;
-        else
-            input.size = seed_bytes > delta ? seed_bytes - delta : seed_bytes - 1;
-    } else {
+    if (variant == 0) {
+        /* An unmutated seed at its exact size reaches the load path. */
         input.size = seed_bytes;
+    } else if (variant == 1) {
+        /* One byte either side of a geometry size exercises the size gate. */
+        input.size = (next_value(&state) & 1) ? seed_bytes + 1 : seed_bytes - 1;
+    } else {
+        input.size = declared_size(kind, case_index, seed_bytes);
     }
     CHECK(input.size <= out_capacity);
     input.bytes = malloc(input.size);
     CHECK(input.bytes != NULL);
     size_t copied = input.size < seed_bytes ? input.size : seed_bytes;
     memcpy(input.bytes, seed_buffer, copied);
-    for (size_t i = copied; i < input.size; ++i)
-        input.bytes[i] = (uint8_t)next_value(&state);
+    if (input.size > copied)
+        fill_from_prng(input.bytes + copied, input.size - copied, &state);
 
     if (variant != 0) {
         unsigned changes = (unsigned)(next_value(&state) % 8) + 1;
         for (unsigned i = 0; i < changes; ++i) {
             size_t offset = (size_t)(next_value(&state) % input.size);
             input.bytes[offset] ^= (uint8_t)(next_value(&state) | 1);
+        }
+        if (kind == CARTRIDGE_COLOR) {
+            /* The entry range and the 0x23 profile byte are the last checks
+               before the image is copied, so set them explicitly. */
+            switch (case_index % 8u) {
+            case 0:
+                set_entry(input.bytes, input.size, 0x200040u);
+                if (input.size > 0x23)
+                    input.bytes[0x23] = 0x10;
+                break;
+            case 1:
+                set_entry(input.bytes, input.size, 0x200040u);
+                if (input.size > 0x23)
+                    input.bytes[0x23] = 0x00;
+                break;
+            case 2:
+                set_entry(input.bytes, input.size, 0x200040u);
+                if (input.size > 0x23)
+                    input.bytes[0x23] = 0x20; /* unsupported profile */
+                break;
+            case 3:
+                set_entry(input.bytes, input.size, 0x20003fu); /* one below the base */
+                break;
+            case 4:
+                set_entry(input.bytes, input.size, 0x200041u);
+                break;
+            default:
+                break;
+            }
+        } else if (input.size >= 7) {
+            /* The Original profile validates the GSDI signature, version,
+               profile and geometry byte before it copies the image. */
+            switch (case_index % 8u) {
+            case 0: input.bytes[0] = 0x00; break; /* signature */
+            case 1: input.bytes[4] = 0x00; break; /* signature version */
+            case 2: input.bytes[5] = 0x01; break; /* Color profile */
+            case 3: input.bytes[6] = 0x00; break; /* geometry byte */
+            default: break;
+            }
         }
     }
     return input;
@@ -198,25 +287,31 @@ static void apply_memory_limit(void)
 #endif
 }
 
-static void check_case_count(unsigned cases, bool single, size_t target_count)
+static void check_case_count(unsigned cases, bool single, size_t targets)
 {
-    size_t expected = (single ? 1u : cases) * target_count;
+    size_t expected = (single ? 1u : cases) * targets;
     /* Independent checks: a zero-case request cannot satisfy the expected
        count, and a skipped target cannot satisfy it either. */
     CHECK(cases_run > 0);
     CHECK(cases_run == expected);
 }
 
-static void run_cartridge_color(const char *name, const char *directory, unsigned cases, bool single,
-                                unsigned case_index, uint64_t seed)
+static void run_cartridge(const char *name, const char *directory, unsigned cases, bool single,
+                          unsigned case_index, uint64_t seed, const cartridge_spec *spec)
 {
-    uint8_t *firmware = load_fixture(directory, "geosatchel-boot.bios", GS_FIRMWARE_BYTES);
-    uint8_t *cart = load_fixture(directory, "boot-witness.ngc", GS_CART_BYTES);
+    uint8_t *firmware = load_fixture(directory, spec->firmware_name, GS_FIRMWARE_BYTES);
+    uint8_t *cart = load_fixture(directory, spec->cart_name, GS_CART_BYTES);
+    uint8_t *big = spec->big_cart_name ?
+        load_fixture(directory, spec->big_cart_name, GS_CART_32MBIT_BYTES) : NULL;
     gs_machine *machine = gs_create();
     CHECK(machine != NULL);
-    /* One machine per target group, seeded once. A successful case mutates the
-       machine, but every parser input is the separate mutated buffer below. */
-    CHECK(gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, cart, GS_CART_BYTES) == GS_OK);
+    /* One machine per target group, reloaded with its seed cartridge first. A
+       successful case mutates the machine, but every parser input is the
+       separate mutated buffer below. */
+    gs_status seed_status = spec->kind == CARTRIDGE_COLOR ?
+        gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, cart, GS_CART_BYTES) :
+        gs_load_original_diagnostic(machine, firmware, GS_FIRMWARE_BYTES, cart, GS_CART_BYTES);
+    CHECK(seed_status == GS_OK);
 
     unsigned first = single ? case_index : 0;
     unsigned count = single ? 1u : cases;
@@ -227,15 +322,24 @@ static void run_cartridge_color(const char *name, const char *directory, unsigne
                     name, (unsigned long long)seed, index);
             exit(1);
         }
-        case_input input = mutate_case(cart, GS_CART_BYTES, index, GS_CART_MAX_BYTES + 8);
+        const uint8_t *seed_buffer = cart;
+        size_t seed_bytes = GS_CART_BYTES;
+        if (big != NULL && index % 8u == 7u) {
+            seed_buffer = big;
+            seed_bytes = GS_CART_32MBIT_BYTES;
+        }
+        case_input input = mutate_case(spec->kind, seed_buffer, seed_bytes, index,
+                                       GS_CART_MAX_BYTES + 8);
         int length = snprintf(timeout_message, sizeof timeout_message,
                               "fuzz: timeout target=%s seed=%llu case=%u\n",
                               name, (unsigned long long)seed, index);
         CHECK(length > 0 && (size_t)length < sizeof timeout_message);
         timeout_message_length = (sig_atomic_t)strlen(timeout_message);
         arm_case();
-        gs_status status = gs_load_color(machine, firmware, GS_FIRMWARE_BYTES,
-                                         input.bytes, input.size);
+        gs_status status = spec->kind == CARTRIDGE_COLOR ?
+            gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, input.bytes, input.size) :
+            gs_load_original_diagnostic(machine, firmware, GS_FIRMWARE_BYTES,
+                                        input.bytes, input.size);
         disarm_case();
         timeout_message_length = 0;
         (void)status; /* any status is survival; a crash or hang is the failure */
@@ -246,6 +350,25 @@ static void run_cartridge_color(const char *name, const char *directory, unsigne
     gs_destroy(machine);
     free(firmware);
     free(cart);
+    free(big);
+}
+
+static void run_cartridge_color(const char *name, const char *directory, unsigned cases,
+                                bool single, unsigned case_index, uint64_t seed)
+{
+    static const cartridge_spec spec = {
+        CARTRIDGE_COLOR, "geosatchel-boot.bios", "boot-witness.ngc", "progress-32mbit-witness.ngc"
+    };
+    run_cartridge(name, directory, cases, single, case_index, seed, &spec);
+}
+
+static void run_cartridge_original(const char *name, const char *directory, unsigned cases,
+                                   bool single, unsigned case_index, uint64_t seed)
+{
+    static const cartridge_spec spec = {
+        CARTRIDGE_ORIGINAL, "original-diagnostic.bios", "original-diagnostic.ngp", NULL
+    };
+    run_cartridge(name, directory, cases, single, case_index, seed, &spec);
 }
 
 static void run_targets(const char *directory, unsigned cases, bool single, unsigned case_index,
@@ -253,6 +376,7 @@ static void run_targets(const char *directory, unsigned cases, bool single, unsi
 {
     static const target_entry targets[] = {
         {"cartridge-color", run_cartridge_color},
+        {"cartridge-original", run_cartridge_original},
     };
     target_count = sizeof targets / sizeof targets[0];
     for (size_t i = 0; i < target_count; ++i)
