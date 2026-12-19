@@ -69,6 +69,15 @@ if(BUILD_TESTING AND UNIX)
     target_link_libraries(gs-console-file-test PRIVATE geosatchel)
     gs_c_target(gs-console-file-test)
     add_test(NAME console-file COMMAND gs-console-file-test)
+    add_executable(gs-fuzz-test "${PROJECT_SOURCE_DIR}/tests/fuzz.c"
+        save.c "${retro_include}/sha256.c")
+    target_include_directories(gs-fuzz-test PRIVATE "${retro_include}"
+        "${CMAKE_CURRENT_SOURCE_DIR}" "${PROJECT_SOURCE_DIR}/include"
+        "${PROJECT_SOURCE_DIR}/src")
+    target_link_libraries(gs-fuzz-test PRIVATE geosatchel)
+    gs_c_target(gs-fuzz-test)
+    add_dependencies(gs-fuzz-test gs-fixtures)
+    add_test(NAME fuzz COMMAND gs-fuzz-test "${fixture_dir}")
     add_executable(gs-libretro-save-test "${PROJECT_SOURCE_DIR}/tests/libretro-save.c")
     target_include_directories(gs-libretro-save-test PRIVATE "${retro_include}"
         "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
