@@ -63,6 +63,9 @@ if(BUILD_TESTING)
     add_dependencies(gs-native-test gs-fixtures)
     add_test(NAME native COMMAND gs-native-test "${diag_cart}" "${flash_cart}")
     add_test(NAME diagnostic COMMAND geosatchel-diagnostic "${diag_cart}")
+    add_test(NAME ci-budgets COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci-budgets.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/ci-budgets.py")
     add_test(NAME original-runner COMMAND geosatchel-diagnostic --original-firmware
         "${original_rom}" "${original_cart}")
     add_executable(gs-state-test tests/state.c)
