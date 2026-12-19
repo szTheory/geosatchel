@@ -35,8 +35,13 @@ cmake --build "$work/build" --parallel --target gs-package-check
 
 host="$work/build/adapters/libretro/gs-package-check"
 cases=0
-cases=$((cases + 1))
-"$host" "$package"
+
+run_case() {
+    cases=$((cases + 1))
+    "$host" "$1"
+}
+
+run_case "$package"
 
 if [ -f "$package/geosatchel_libretro.so" ]; then
     core=geosatchel_libretro.so
@@ -51,8 +56,7 @@ for name in "$core" geosatchel_libretro.info geosatchel-boot.bios; do
     copy="$work/missing-$name"
     cp -R "$package" "$copy"
     rm -f "$copy/$name"
-    cases=$((cases + 1))
-    if "$host" "$copy"; then
+    if run_case "$copy"; then
         printf 'expected failure for missing %s\n' "$name" >&2
         exit 1
     fi
@@ -60,6 +64,11 @@ done
 
 if ! [ "$cases" -gt 0 ]; then
     printf '%s\n' 'no package check cases ran' >&2
+    exit 1
+fi
+
+if [ "$cases" -ne 4 ]; then
+    printf 'expected 4 package check cases, ran %s\n' "$cases" >&2
     exit 1
 fi
 
