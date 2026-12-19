@@ -292,9 +292,20 @@ python3 -I tools/sweep.py --build .local/sweep/build \
     --system .local/sweep/system --carts .local/sweep/carts --out .local/sweep/results
 ```
 
-`results.tsv` reports two things separately. `progress` says what the picture
-did; `result` says whether 4200 calls finished without a load refusal or guest
-fault. A cartridge can complete and still sit on a blank screen, so read the
+`results.tsv` reports several things separately. `progress` says what the
+picture did; `result` says whether 4200 calls finished without a load refusal
+or guest fault. `audio-rms` and `audio-peak` are the integer root-mean-square
+and peak of the run's raw capture, and `audio-rung` buckets them: `silent` when
+the peak is 0, `quiet` when the RMS is below 256, `audible` when the RMS is at
+least 256, and `hot` when the peak is above 29491. A case with no capture
+reports `audio-rung` `missing` and fails, and each case captures into a fresh
+`input/` directory so a reused case cannot read a stale capture.
+
+`--calls` sets the run length (default 4200, 1 through 36000) and
+`--capture-every` sets the checkpoint interval (default 525). `--calls` must be
+above the one-call Power press and a multiple of `--capture-every`.
+
+A cartridge can complete and still sit on a blank screen, so read the
 `sheet-N.png` contact sheets, which show one row per cartridge in table order.
 None of this shows that a game is playable. Keep the cartridges, firmware and
 results under `.local/` or outside the checkout.
