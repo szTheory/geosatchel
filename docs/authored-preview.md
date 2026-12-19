@@ -7,7 +7,8 @@ Steam Deck frontend behavior are unqualified.
 
 Verify the files with `sha256sum -c SHA256SUMS` from the extracted directory.
 
-1. Put `geosatchel_libretro.so` in the frontend's core directory.
+1. Put `geosatchel_libretro.so` and `geosatchel_libretro.info` in the
+   frontend's core directory.
 2. Copy the package's `geosatchel-boot.bios` to the frontend's configured
    system directory. This is original project firmware.
 3. In RetroArch, use **Load Core** and select geosatchel, then use
@@ -19,8 +20,9 @@ Verify the files with `sha256sum -c SHA256SUMS` from the extracted directory.
 
 The core writes one `geosatchel-<content SHA-256>.gsf` file per modified
 raw cart in the configured save directory. Cartridge files are read-only
-inputs. To roll back, unload the core and remove the core and authored
-firmware files installed above. Keep the saves if you want to preserve
+inputs. To roll back, unload the core and remove the core,
+`geosatchel_libretro.info` and the authored firmware files installed above.
+Keep the saves if you want to preserve
 test progress. You can remove the preview cartridge files independently.
 
 Use `SOURCE.txt` and `SHA256SUMS` to identify the exact files when

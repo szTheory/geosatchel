@@ -30,6 +30,7 @@ cmake -S "$src" -B "$work/build" -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=
 cmake --build "$work/build" --parallel
 ctest --test-dir "$work/build" --output-on-failure --no-tests=error
 cp "$work/build/adapters/libretro/geosatchel_libretro.so" "$stage/"
+cp "$src/adapters/libretro/geosatchel_libretro.info" "$stage/"
 for fixture in geosatchel-boot.bios boot-witness.ngc progress-witness.ngc; do
     cp "$work/build/fixtures/$fixture" "$stage/"
 done
@@ -43,7 +44,7 @@ cp "$src/docs/authored-preview.md" "$stage/README.md"
 printf 'source_commit=%s\nplatform=linux-x86_64\nsource=https://github.com/szTheory/geosatchel\n' "$revision" > "$stage/SOURCE.txt"
 (
     cd "$stage"
-    sha256sum LICENSE README.md SOURCE.txt THIRD-PARTY-NOTICES geosatchel_libretro.so geosatchel-boot.bios \
+    sha256sum LICENSE README.md SOURCE.txt THIRD-PARTY-NOTICES geosatchel_libretro.so geosatchel_libretro.info geosatchel-boot.bios \
         boot-witness.ngc progress-witness.ngc > SHA256SUMS
 )
 LC_ALL=C tar --sort=name --mtime='@0' --owner=0 --group=0 --numeric-owner \
