@@ -5,6 +5,7 @@
    bound overrun or a sanitizer report is the failure. */
 #define _POSIX_C_SOURCE 200809L
 #define _DARWIN_C_SOURCE /* mkdtemp */
+#include "pocket.h"
 #include "save.h"
 
 #include <signal.h>
@@ -26,6 +27,21 @@
 #define CASE_MICROSECONDS 100000 /* the per-case bound */
 #define TOTAL_BUDGET_MS 60000
 #define MEMORY_LIMIT_BYTES 268435456
+
+/* The console state layout from src/console.c: an eight-byte header, 16 KB of
+   RAM, the I/O block and the CPU registers. The console file adds a 72-byte
+   header; the save file adds its own 72-byte header. */
+enum {
+    CONSOLE_RAM_AT = 8,
+    CONSOLE_IO_AT = CONSOLE_RAM_AT + 0x4000,
+    CONSOLE_CPU_AT = CONSOLE_IO_AT + 0xc0,
+    CONSOLE_FILE_HEADER = 72,
+    CONSOLE_FILE_BYTES = CONSOLE_FILE_HEADER + GS_CONSOLE_BYTES,
+    SAVE_FILE_HEADER = 72,
+    SAVE_FILE_BYTES = SAVE_FILE_HEADER + GS_CART_BYTES
+};
+_Static_assert(CONSOLE_FILE_BYTES == 16811, "console file size");
+_Static_assert(SAVE_FILE_BYTES == 524360, "save file size");
 
 #if defined(__SANITIZE_ADDRESS__)
 #define GS_ASAN 1
@@ -95,19 +111,39 @@ static void fill_from_prng(uint8_t *bytes, size_t size, uint64_t *state)
     }
 }
 
-static uint8_t *load_fixture(const char *directory, const char *name, size_t expected_bytes)
+static uint8_t *read_file(const char *path, size_t expected_bytes)
 {
-    char path[1024];
-    int length = snprintf(path, sizeof path, "%s/%s", directory, name);
-    CHECK(length > 0 && (size_t)length < sizeof path);
     FILE *file = fopen(path, "rb");
     CHECK(file != NULL);
     uint8_t *buffer = malloc(expected_bytes);
     CHECK(buffer != NULL);
     CHECK(fread(buffer, 1, expected_bytes, file) == expected_bytes);
-    CHECK(fgetc(file) == EOF); /* a longer file is a fixture defect */
+    CHECK(fgetc(file) == EOF); /* a longer file is a seed defect */
     CHECK(fclose(file) == 0);
     return buffer;
+}
+
+static uint8_t *load_fixture(const char *directory, const char *name, size_t expected_bytes)
+{
+    char path[1024];
+    int length = snprintf(path, sizeof path, "%s/%s", directory, name);
+    CHECK(length > 0 && (size_t)length < sizeof path);
+    return read_file(path, expected_bytes);
+}
+
+static void write_file(const char *path, const uint8_t *bytes, size_t size)
+{
+    FILE *file = fopen(path, "wb");
+    CHECK(file != NULL);
+    CHECK(fwrite(bytes, 1, size, file) == size);
+    CHECK(fclose(file) == 0);
+}
+
+/* Removes the target file and its private directory. */
+static void cleanup_temp_dir(const char *file_path, const char *directory)
+{
+    CHECK(unlink(file_path) == 0);
+    CHECK(rmdir(directory) == 0);
 }
 
 static void set_entry(uint8_t *bytes, size_t size, uint32_t entry)
@@ -371,12 +407,226 @@ static void run_cartridge_original(const char *name, const char *directory, unsi
     run_cartridge(name, directory, cases, single, case_index, seed, &spec);
 }
 
+/* The same direct-field technique as tests/native.c: a powered-off console
+   with a firmware PC, a valid stack and the standby I/O bytes. The seed is
+   produced by gs_console_save, never by synthesizing the header. */
+static void build_console_seed(gs_machine *machine, const uint8_t *firmware,
+                               const uint8_t *cart, uint8_t state[GS_CONSOLE_BYTES])
+{
+    CHECK(gs_load_color(machine, firmware, GS_FIRMWARE_BYTES, cart, GS_CART_BYTES) == GS_OK);
+    CHECK(gs_reset(machine) == GS_OK);
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->halted = true;
+    cpu->pc = 0xff1128;
+    cpu->sp = 0x6c00;
+    cpu->sr = 0xdb91;
+    cpu->alternate_flags = 0x5a;
+    cpu->bank[3][2] = UINT32_C(0x89abcdef);
+    cpu->dma_mode[3] = 0x10;
+    machine->run.ram[0x2f87] = 1;
+    machine->run.ram[0x3fff] = 0x77;
+    machine->run.io[0xb8] = machine->run.io[0xb9] = 0xaa;
+    CHECK(gs_console_save(machine, state, GS_CONSOLE_BYTES) == GS_OK);
+}
+
+/* One byte either side of the state size is the size-gate minority. */
+static size_t console_restore_size(unsigned index)
+{
+    if (index % 8u != 7u)
+        return GS_CONSOLE_BYTES;
+    return (index & 8u) ? GS_CONSOLE_BYTES + 1u : GS_CONSOLE_BYTES - 1u;
+}
+
+/* Every byte is determined by (seed, case). One case in four is the untouched
+   seed at the exact size, one in four changes RAM only (which the parser does
+   not validate), and the rest change a field the parser rejects. */
+static case_input console_restore_case(const uint8_t *seed_state, unsigned index)
+{
+    case_input input;
+    uint64_t state = mix(g_seed ^ ((uint64_t)index * GOLDEN));
+    unsigned variant = index % 4u;
+    input.size = console_restore_size(index);
+    input.bytes = malloc(input.size);
+    CHECK(input.bytes != NULL);
+    size_t copied = input.size < GS_CONSOLE_BYTES ? input.size : GS_CONSOLE_BYTES;
+    memcpy(input.bytes, seed_state, copied);
+    if (input.size > copied)
+        fill_from_prng(input.bytes + copied, input.size - copied, &state);
+
+    if (variant == 1) {
+        /* RAM only: the restore path runs and succeeds with new RAM. */
+        unsigned changes = (unsigned)(next_value(&state) % 8u) + 1u;
+        for (unsigned i = 0; i < changes; ++i) {
+            size_t offset = CONSOLE_RAM_AT +
+                (size_t)(next_value(&state) % (size_t)(CONSOLE_IO_AT - CONSOLE_RAM_AT));
+            input.bytes[offset] ^= (uint8_t)(next_value(&state) | 1u);
+        }
+    } else if (variant != 0) {
+        unsigned changes = (unsigned)(next_value(&state) % 8u) + 1u;
+        for (unsigned i = 0; i < changes; ++i) {
+            size_t offset = (size_t)(next_value(&state) % input.size);
+            input.bytes[offset] ^= (uint8_t)(next_value(&state) | 1u);
+        }
+        /* Explicitly touch one validated field so the rejection path is certain. */
+        switch ((unsigned)(next_value(&state) % 6u)) {
+        case 0: input.bytes[0] ^= 1u; break; /* GSCS magic */
+        case 1: input.bytes[4] = (uint8_t)(GS_CONSOLE_VERSION + 1); break;
+        case 2: input.bytes[5 + (size_t)(next_value(&state) % 3u)] = 1u; break;
+        case 3: input.bytes[CONSOLE_IO_AT + 0xb8] = 0x55; break; /* not standby */
+        case 4: input.bytes[CONSOLE_IO_AT + 0xb9] = 0x55; break;
+        default: {
+            uint32_t pc = FIRMWARE_BASE - 1; /* below the firmware bound */
+            for (unsigned b = 0; b < 4; ++b)
+                input.bytes[CONSOLE_CPU_AT + b] = (uint8_t)(pc >> (8 * b));
+            break;
+        }
+        }
+    }
+    return input;
+}
+
+static void run_console_restore(const char *name, const char *directory, unsigned cases,
+                                bool single, unsigned case_index, uint64_t seed)
+{
+    uint8_t *firmware = load_fixture(directory, "geosatchel-boot.bios", GS_FIRMWARE_BYTES);
+    uint8_t *cart = load_fixture(directory, "boot-witness.ngc", GS_CART_BYTES);
+    gs_machine *machine = gs_create();
+    CHECK(machine != NULL);
+    uint8_t seed_state[GS_CONSOLE_BYTES];
+    build_console_seed(machine, firmware, cart, seed_state);
+
+    unsigned first = single ? case_index : 0;
+    unsigned count = single ? 1u : cases;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned index = first + i;
+        if (elapsed_ms() > TOTAL_BUDGET_MS) {
+            fprintf(stderr, "fuzz: total budget exceeded target=%s seed=%llu case=%u\n",
+                    name, (unsigned long long)seed, index);
+            exit(1);
+        }
+        case_input input = console_restore_case(seed_state, index);
+        int length = snprintf(timeout_message, sizeof timeout_message,
+                              "fuzz: timeout target=%s seed=%llu case=%u\n",
+                              name, (unsigned long long)seed, index);
+        CHECK(length > 0 && (size_t)length < sizeof timeout_message);
+        timeout_message_length = (sig_atomic_t)strlen(timeout_message);
+        arm_case();
+        gs_status status = gs_console_restore(machine, input.bytes, input.size);
+        disarm_case();
+        timeout_message_length = 0;
+        /* The untouched seed proves the restore path is reached. */
+        if (index % 4u == 0)
+            CHECK(status == GS_OK);
+        ++cases_run;
+        free(input.bytes);
+    }
+
+    gs_destroy(machine);
+    free(firmware);
+    free(cart);
+}
+
+/* One to eight bytes either side of the file size is the size-gate minority. */
+static size_t console_file_size(unsigned index)
+{
+    if (index % 8u != 7u)
+        return CONSOLE_FILE_BYTES;
+    unsigned delta = (unsigned)((index / 8u) % 8u) + 1u;
+    return (index & 8u) ? CONSOLE_FILE_BYTES + delta : CONSOLE_FILE_BYTES - delta;
+}
+
+/* The console file seed is produced by gs_console_store, so the header and
+   digest come from the implementation under test. */
+static case_input console_file_case(const uint8_t *seed_file, unsigned index)
+{
+    case_input input;
+    uint64_t state = mix(g_seed ^ ((uint64_t)index * GOLDEN));
+    unsigned variant = index % 4u;
+    input.size = console_file_size(index);
+    input.bytes = malloc(input.size);
+    CHECK(input.bytes != NULL);
+    size_t copied = input.size < CONSOLE_FILE_BYTES ? input.size : CONSOLE_FILE_BYTES;
+    memcpy(input.bytes, seed_file, copied);
+    if (input.size > copied)
+        fill_from_prng(input.bytes + copied, input.size - copied, &state);
+
+    if (variant != 0) {
+        unsigned changes = (unsigned)(next_value(&state) % 8u) + 1u;
+        for (unsigned i = 0; i < changes; ++i) {
+            size_t offset = (size_t)(next_value(&state) % input.size);
+            input.bytes[offset] ^= (uint8_t)(next_value(&state) | 1u);
+        }
+        switch ((index / 4u) % 4u) {
+        case 0: input.bytes[0] ^= 1u; break; /* GSCS magic */
+        case 1: input.bytes[4] = (uint8_t)(GS_CONSOLE_VERSION + 1); break;
+        case 2: input.bytes[CONSOLE_IO_AT + 0xb8] = 0x55; break;
+        default: input.bytes[input.size - 1] ^= 1u; break;
+        }
+    }
+    return input;
+}
+
+static void run_console_file(const char *name, const char *directory, unsigned cases,
+                             bool single, unsigned case_index, uint64_t seed)
+{
+    uint8_t *firmware = load_fixture(directory, "geosatchel-boot.bios", GS_FIRMWARE_BYTES);
+    uint8_t *cart = load_fixture(directory, "boot-witness.ngc", GS_CART_BYTES);
+    gs_machine *machine = gs_create();
+    CHECK(machine != NULL);
+    uint8_t seed_state[GS_CONSOLE_BYTES];
+    build_console_seed(machine, firmware, cart, seed_state);
+    gs_destroy(machine);
+
+    char root[] = "/tmp/geosatchel-fuzz-console-XXXXXX";
+    CHECK(mkdtemp(root) != NULL);
+    gs_console_file console = {0};
+    CHECK(gs_console_open(&console, root, firmware, GS_FIRMWARE_BYTES));
+    CHECK(gs_console_store(&console, seed_state));
+    uint8_t *seed_file = read_file(console.path, CONSOLE_FILE_BYTES);
+    uint8_t read_state[GS_CONSOLE_BYTES];
+
+    unsigned first = single ? case_index : 0;
+    unsigned count = single ? 1u : cases;
+    for (unsigned i = 0; i < count; ++i) {
+        unsigned index = first + i;
+        if (elapsed_ms() > TOTAL_BUDGET_MS) {
+            fprintf(stderr, "fuzz: total budget exceeded target=%s seed=%llu case=%u\n",
+                    name, (unsigned long long)seed, index);
+            exit(1);
+        }
+        case_input input = console_file_case(seed_file, index);
+        write_file(console.path, input.bytes, input.size);
+        int length = snprintf(timeout_message, sizeof timeout_message,
+                              "fuzz: timeout target=%s seed=%llu case=%u\n",
+                              name, (unsigned long long)seed, index);
+        CHECK(length > 0 && (size_t)length < sizeof timeout_message);
+        timeout_message_length = (sig_atomic_t)strlen(timeout_message);
+        arm_case();
+        gs_console_read result = gs_console_load(&console, read_state);
+        disarm_case();
+        timeout_message_length = 0;
+        /* The untouched seed proves the digest-check path is reached. */
+        if (index % 4u == 0)
+            CHECK(result == GS_CONSOLE_READ);
+        ++cases_run;
+        free(input.bytes);
+    }
+
+    cleanup_temp_dir(console.path, root);
+    gs_console_close(&console);
+    free(seed_file);
+    free(firmware);
+    free(cart);
+}
+
 static void run_targets(const char *directory, unsigned cases, bool single, unsigned case_index,
                         uint64_t seed)
 {
     static const target_entry targets[] = {
         {"cartridge-color", run_cartridge_color},
         {"cartridge-original", run_cartridge_original},
+        {"console-restore", run_console_restore},
+        {"console-file", run_console_file},
     };
     target_count = sizeof targets / sizeof targets[0];
     for (size_t i = 0; i < target_count; ++i)
