@@ -31,6 +31,7 @@ static retro_input_state_t input_state;
 static gs_machine *machine;
 static bool joypad = true;
 static bool frame_failure_logged;
+static bool audio_short_logged;
 
 enum { NO_BUTTON = 16 };
 
@@ -78,6 +79,18 @@ static void log_frame_failure(gs_status status, uint64_t tick)
         logger.log(RETRO_LOG_ERROR, "geosatchel: frame failed status=%d frame=%" PRIu64
                    " tick=%" PRIu64 "\n", status, frame, tick);
     }
+}
+
+static void log_short_audio(size_t consumed, size_t offered)
+{
+    if (audio_short_logged)
+        return;
+    audio_short_logged = true;
+    struct retro_log_callback logger = {0};
+    if (!environment || !environment(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logger) || !logger.log)
+        return;
+    logger.log(RETRO_LOG_WARN, "geosatchel: short return offered=%zu consumed=%zu\n",
+               offered, consumed);
 }
 
 static const struct {
@@ -362,6 +375,7 @@ bool retro_load_game(const struct retro_game_info *game)
     gs_destroy(machine);
     machine = candidate;
     frame_failure_logged = false;
+    audio_short_logged = false;
 
     session.external = raw;
     session.console_memory = !option_is("geosatchel_console_memory", "disabled");
@@ -454,11 +468,15 @@ void retro_run(void)
         }
         video(pixels, GS_WIDTH, GS_HEIGHT, GS_WIDTH * sizeof(*pixels));
     }
-    if (audio_batch)
-        audio_batch(frame.stereo, frame.audio_frames);
-    else if (audio)
+    if (audio_batch) {
+        size_t consumed = audio_batch(frame.stereo, frame.audio_frames);
+        if (frame.audio_frames && consumed < frame.audio_frames)
+            log_short_audio(consumed, frame.audio_frames);
+        /* The unconsumed remainder is dropped and never re-delivered. */
+    } else if (audio) {
         for (size_t i = 0; i < frame.audio_frames; ++i)
             audio(frame.stereo[2 * i], frame.stereo[2 * i + 1]);
+    }
 }
 
 unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
