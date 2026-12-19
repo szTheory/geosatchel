@@ -4,6 +4,7 @@
    failing case replays exactly with --seed S --case I. A crash, a hang, a
    bound overrun or a sanitizer report is the failure. */
 #define _POSIX_C_SOURCE 200809L
+#define _DEFAULT_SOURCE /* MAP_ANONYMOUS on glibc < 2.39 */
 #define _DARWIN_C_SOURCE /* mkdtemp */
 #include "pocket.h"
 #include "save.h"
