@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.2](https://github.com/szTheory/geosatchel/compare/v0.20.1...v0.20.2) (2026-12-20)
+
+
+### Bug Fixes
+
+* **40:** land the release record through an auto-merged pull request ([#11](https://github.com/szTheory/geosatchel/issues/11)) ([fa0d4bb](https://github.com/szTheory/geosatchel/commit/fa0d4bb8437d8f8f31c68dc8a963899928bac0b0))
+
 ## [0.20.1](https://github.com/szTheory/geosatchel/compare/v0.20.0...v0.20.1) (2026-12-20)
 
 
