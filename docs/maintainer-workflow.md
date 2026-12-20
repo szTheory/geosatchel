@@ -101,11 +101,11 @@ archives.
 renamed or zero-byte asset fails with a diagnostic, and every inner and outer
 digest is recomputed. Release mode requires exactly the three archives,
 `install.sh` and `SHA256SUMS`; package mode accepts one or more of the known
-archives plus `SHA256SUMS`. Phase 38 verifies the per-platform package output in
-package mode; Phase 40 and Phase 41 switch to release mode when `install.sh`
-lands. `GS_ALLOW_DIRTY_SOURCE=1` is a development escape that packages a dirty
-work tree; a release-mode archive that carries `dirty=true` in `SOURCE.txt` is
-refused.
+archives plus `SHA256SUMS`. The per-platform `Package` jobs verify their own
+output in package mode; the `Release publish` train verifies the assembled
+directory in release mode before it uploads anything. `GS_ALLOW_DIRTY_SOURCE=1`
+is a development escape that packages a dirty work tree; a release-mode archive
+that carries `dirty=true` in `SOURCE.txt` is refused.
 
 ### Platform baseline
 
@@ -137,8 +137,8 @@ The reusable `Package` workflow (`package.yml`) runs the `linux`, `macos` and
 job packages twice, compares the two `SHA256SUMS` files, runs its platform
 constraint check and uploads the archive with `if-no-files-found: error`.
 `release.yml` keeps the `v0.1.0-preview.*` tag path and
-`tools/package-preview.sh` until Phase 40 wires the release train to the new
-assets.
+`tools/package-preview.sh` for previews, while the `Release publish` train owns
+three-part `vX.Y.Z` releases.
 
 ## Release policy
 
@@ -147,10 +147,16 @@ Three-part `vX.Y.Z` tags are releases. The existing two-part tags `v0.2`,
 must not be re-created as three-part tags. A two-part tag names a milestone
 boundary; only a three-part tag starts a release.
 
-The current `Release` workflow trigger is preview-only: only
+Three-part `vX.Y.Z` releases are cut by
+`.github/workflows/release-publish.yml`, which runs on every push to `main`.
+release-please creates a draft release and a real tag at its `sha` output; the
+train packages that exact commit, assembles exactly the three archives plus
+`install.sh` and `SHA256SUMS`, verifies them in release mode, uploads them by
+release ID, re-downloads the draft and re-hashes it, and only then publishes
+from the `release` environment. A `vX.Y.Z` tag does not start a workflow run by
+itself: release-please creates the tag and the train addresses the release by
+ID. The `Release` workflow stays preview-only, because only
 `v0.1.0-preview.*` tags start a run, and that run creates a draft prerelease.
-The three-part `vX.Y.Z` release train is the Phase 40 deliverable, so a
-`vX.Y.Z` tag will not trigger `Release` until Phase 40 lands.
 
 The release-please baseline is `bootstrap-sha`, the `v0.19` milestone commit
 (`ab306ff`), so the first changelog starts after it. It is not the commit that
@@ -177,11 +183,11 @@ stored and no hourly refresh is needed. Both workflows run a preflight step that
 fails with a clear message when either secret is unset. There is no fallback to
 the workflow token.
 
-Phase 36 sets `skip-github-release: true`, so merging a release PR creates no
-tag and no GitHub release; Phase 40 removes the guard when the release train is
-ready. The release PR may stay open until the milestone boundary: the cadence is
-milestone-gated, not per-merge, so several merged changes accumulate into one
-release.
+`skip-github-release` is no longer set: when release-please creates a release,
+the draft release and its real tag are created together. The release PR does not
+wait for the milestone boundary: `release-pr-automation.yml` merges it as soon
+as its exact head SHA has a green `ci-gate`, so the cadence is per-merge, not
+milestone-gated, and each green release PR reaches the train.
 
 The `.info` reconciliation is deliberate: release-please bumps `version.txt`,
 `.release-please-manifest.json` and the annotated line above. A clean configure
@@ -203,6 +209,109 @@ head is refused with the expected and actual SHAs. The merge uses the token
 minted by `steps.app-token.outputs.token`, never `GITHUB_TOKEN`, because a
 `GITHUB_TOKEN` merge starts no downstream `push: main` workflow. Repository
 Settings, General, Pull Requests must have Allow auto-merge enabled.
+
+### Release train and publishing
+
+`.github/workflows/release-publish.yml` runs on every push to `main` with the
+job order `release-please` → `package` → `assemble` → `publish` → `verify`.
+`.github/workflows/release-please.yml` is the reusable release-please step that
+the train calls; it has no direct push trigger, so exactly one release-please run
+happens per push. The train continues only when release-please reports a created
+release (`needs.release-please.outputs.released` is `true`); otherwise the
+remaining jobs are skipped.
+
+release-please creates a draft release and a real tag at its `sha` output. The
+`package` job checks out that exact commit and packages the three platform
+archives, so `SOURCE.txt` names the release commit. The `assemble` job downloads
+those archives, adds `install.sh` and `SHA256SUMS`, and verifies the directory in
+release mode, so exactly the three archives plus `install.sh` and `SHA256SUMS`
+are staged. A missing, extra, renamed or zero-byte asset, or any digest
+mismatch, blocks the publish.
+
+The draft is addressed by release ID, not by tag: `gh release upload` resolves
+only by tag, so the upload uses the release's own `upload_url` with
+`releases/$RELEASE_ID/assets`. The `publish` job declares
+`environment: release` with no required reviewers (the maintainer is solo, so
+the automated draft validation is the gate and a reviewer rule would only stop
+the train against itself). It refuses a release that is not a draft with
+`prerelease=false` or that does not carry exactly the five validated assets,
+then sets `draft=false` and `prerelease=false`, asserts `releases/latest`
+resolves to the tag, and proves immutability with `gh release verify`; when that
+check finds no attestation it records `immutable=false` and the verify job's
+re-download plus SHA-256 is the stated proof instead.
+
+The `verify` job re-downloads and re-hashes every published asset against the
+tested `SHA256SUMS`, loads the packaged Linux core with
+`tools/check-package.sh`, and runs the README install line verbatim against
+`releases/latest/download/install.sh`. It then writes `docs/releases/<tag>.md`
+with the tag, the release commit, the five asset digests and one player-visible
+change, refuses the record when it names a private path, commits it with the App
+token, and carries the same record in the job summary.
+
+### Release environment and immutability
+
+The `release` environment exists with no required reviewers. The maintainer is
+solo, a reviewer rule would stop the train against itself, and the gate is the
+automated draft validation plus the merge of the release PR.
+
+The environment and the repository setting were applied on 2026-12-20:
+
+    printf '{}' | gh api -X PUT repos/szTheory/geosatchel/environments/release -H "Accept: application/vnd.github+json" --input -
+    gh api -X PUT repos/szTheory/geosatchel/immutable-releases
+
+Read both back:
+
+    gh api repos/szTheory/geosatchel/environments/release --jq '{name: .name, rules: [.protection_rules[]?.type]}'
+    gh api repos/szTheory/geosatchel/immutable-releases --jq .enabled
+
+The first must return an empty `rules` list and the second must return `true`.
+A workflow that references a nonexistent environment creates it unprotected,
+which is the intended state here, so the explicit PUT exists only to make the
+environment and its empty rule set visible before the first train run. The
+post-publish immutability proof is `gh release verify`; when it finds no
+attestation, the run records `immutable=false` and the re-download plus SHA-256
+comparison is the stated fallback. Never claim immutability that the run did not
+prove.
+
+### Release recovery
+
+release-please tags the merge commit of the release PR it finds labelled
+`autorelease: pending`, then relabels that PR `autorelease: tagged`, so a later
+push does not move the release SHA. Recovery for a bad draft is
+`gh release delete <tag> --cleanup-tag`, then land a commit with
+`Release-As: <a new version>` so release-please opens a new release PR; the same
+tag cannot be re-cut at a different commit. If the draft's `sha` predates
+`install.sh`, the `assemble` job refuses with that diagnostic, and the same
+delete-then-new-version recovery applies. Never hand-edit `SHA256SUMS` or
+re-upload an asset outside the train.
+
+### One-time bootstrap
+
+PR #6 (`chore(main): release 0.20.0`) was merged at `b325242` while
+`skip-github-release` was set, so it kept the `autorelease: pending` label and
+no release was created from it. That label was removed from PR #6 on 2026-12-20:
+
+    gh api -X DELETE repos/szTheory/geosatchel/issues/6/labels/autorelease%3A%20pending
+
+The first published release therefore comes from the follow-up release PR that
+release-please creates at the Phase 40 head after the Phase 40 PR merges, not
+from PR #6.
+
+### Release timeouts
+
+Each new train job uses the rule `max(5, ceil(seconds * 1.5 / 60))`: measure the
+job's elapsed seconds on a recorded run, multiply by 1.5, divide by 60, round up,
+and keep a 5-minute floor. Each new job starts at a documented floor and is
+replaced by the measured budget after the first run, with the run URL cited
+beside the value.
+
+### First release evidence
+
+The first published release records the tag, the release URL, the run URL,
+whether `gh release verify` succeeded or the fallback was recorded, and the five
+asset digests.
+
+Observed result: recorded after the first train run.
 
 ### GITHUB_TOKEN-only rehearsal
 

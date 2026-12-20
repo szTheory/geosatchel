@@ -129,6 +129,9 @@ if(BUILD_TESTING)
     add_test(NAME release-automation COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-automation.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME release-publish COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-publish.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME release-config COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-config.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/version.txt"
@@ -141,6 +144,10 @@ if(BUILD_TESTING)
         add_test(NAME release-preflight COMMAND Python3::Interpreter
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-preflight.test.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/release-preflight.sh")
+        # The installer is POSIX sh, so it is never registered on Windows.
+        add_test(NAME install COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/install.test.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
     add_executable(gs-version-test tests/version.c)
     target_include_directories(gs-version-test PRIVATE include)

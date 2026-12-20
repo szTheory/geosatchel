@@ -30,3 +30,17 @@ profile. The SDK archive contains the upstream synthetic canary and
 `geosatchel-ngpc-diagnostic-v1` and uses one diagnostic cartridge span per load.
 
 See the [diagnostic profile](docs/diagnostic.md) for the exact guest and SDK behavior.
+
+## Install
+
+The one-line installer downloads `install.sh` from the latest release, verifies
+the archive against the release `SHA256SUMS`, and extracts the core and
+`geosatchel_libretro.info` into `~/.local/share/geosatchel`:
+
+```sh
+curl -fsSL https://github.com/szTheory/geosatchel/releases/latest/download/install.sh | sh
+```
+
+Pass `--version vX.Y.Z` to pin a release instead of the latest one, and set
+`GS_INSTALL_DIR` to change the destination directory. Linux x86_64 and macOS
+arm64 are supported; the Windows archive is downloaded by hand.

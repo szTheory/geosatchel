@@ -3,6 +3,9 @@
   "release-type": "simple",
   "include-component-in-tag": false,
   "bump-minor-pre-major": true,
+  "draft": true,
+  "force-tag-creation": true,
+  "prerelease": false,
   "bootstrap-sha": "ab306ffa34df5d84bfd1e95784dd3059fe5be05a",
   "changelog-sections": [
     {"type": "feat", "section": "Features"},

@@ -1,4 +1,4 @@
-"""Pin the release-please config, manifest and push workflow semantics."""
+"""Pin the release-please config, manifest and reusable workflow semantics."""
 import json
 import re
 import subprocess
@@ -12,6 +12,12 @@ workflow_path = Path(sys.argv[4]).resolve()
 
 HIDDEN_TYPES = {"docs", "chore", "ci", "test", "build", "refactor", "style"}
 VISIBLE_TYPES = {"feat", "fix", "perf", "revert"}
+OUTPUTS = {
+    "released": "release_created",
+    "tag": "tag_name",
+    "sha": "sha",
+    "id": "id",
+}
 
 
 def effective(config, key, default):
@@ -30,6 +36,12 @@ def test_config(config):
         "include-component-in-tag must resolve false or tags gain a component prefix")
     assert effective(config, "bump-minor-pre-major", False) is True, (
         "bump-minor-pre-major must resolve true so pre-1.0 breaking changes stay minor")
+    assert effective(config, "draft", False) is True, (
+        "draft must resolve true so the train validates an unpublished draft")
+    assert effective(config, "force-tag-creation", False) is True, (
+        "force-tag-creation must resolve true so a draft carries its tag")
+    assert effective(config, "prerelease", True) is False, (
+        "prerelease must resolve false so a published release is not a prerelease")
     assert "last-release-sha" not in config, (
         "last-release-sha would pin the changelog baseline forever; use bootstrap-sha")
     assert "release-as" not in config, (
@@ -100,8 +112,6 @@ def action_with_block(text):
 
 
 def test_workflow(text):
-    assert re.search(r"^\s*push:\s*$", text, re.MULTILINE), "workflow must trigger on push"
-    assert "branches: [main]" in text, "push must target main"
     assert re.search(r"^\s*timeout-minutes:\s*\d+\s*$", text, re.MULTILINE), (
         "the job must declare timeout-minutes")
     uses = re.search(
@@ -113,8 +123,23 @@ def test_workflow(text):
         "the workflow must pass the dotfile config explicitly")
     assert "manifest-file: .release-please-manifest.json" in text, (
         "the workflow must pass the manifest explicitly")
-    assert "skip-github-release: true" in text, (
-        "Phase 36 must not be able to create a tag or release")
+    assert "skip-github-release" not in text, (
+        "skip-github-release would suppress the draft release and its tag")
+    assert re.search(r"^\s*workflow_call:\s*$", text, re.MULTILINE), (
+        "the workflow must be reusable through workflow_call")
+    assert not re.search(r"^\s*push:\s*$", text, re.MULTILINE), (
+        "the reusable workflow must not carry a direct push trigger")
+    assert not re.search(r"^concurrency:", text, re.MULTILINE), (
+        "the release-publish train owns the concurrency group")
+    for name, source in OUTPUTS.items():
+        assert re.search(
+            rf"^\s+{name}:\s*\$\{{{{\s*steps\.release\.outputs\.{source}\s*\}}}}",
+            text, re.MULTILINE), (
+            f"the job must expose {name} from steps.release.outputs.{source}")
+        assert re.search(
+            rf"value:\s*\$\{{{{\s*jobs\.release-please\.outputs\.{name}\s*\}}}}",
+            text), (
+            f"workflow_call must expose the {name} output")
     block = action_with_block(text)
     assert block is not None, (
         "the release-please action step is missing or has no with: block")

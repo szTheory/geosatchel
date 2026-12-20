@@ -1,15 +1,23 @@
 name: release-please
 
+# The reusable release-please step of the one push-to-main train in
+# .github/workflows/release-publish.yml. It has no direct trigger so two
+# release-please runs cannot race on one push and leave the train reading
+# release_created=false.
 on:
-  push:
-    branches: [main]
+  workflow_call:
+    outputs:
+      released:
+        value: ${{ jobs.release-please.outputs.released }}
+      tag:
+        value: ${{ jobs.release-please.outputs.tag }}
+      sha:
+        value: ${{ jobs.release-please.outputs.sha }}
+      id:
+        value: ${{ jobs.release-please.outputs.id }}
 
 permissions:
   contents: read
-
-concurrency:
-  group: release-please
-  cancel-in-progress: false
 
 jobs:
   release-please:
@@ -17,6 +25,11 @@ jobs:
     # No recorded run yet: max(5, ceil(0 * 1.5 / 60)) = 5.
     # Replace with a measured budget in Phase 40 (CI-04).
     timeout-minutes: 5
+    outputs:
+      released: ${{ steps.release.outputs.release_created }}
+      tag: ${{ steps.release.outputs.tag_name }}
+      sha: ${{ steps.release.outputs.sha }}
+      id: ${{ steps.release.outputs.id }}
     steps:
       - name: Require the GitHub App credentials
         env:
@@ -42,6 +55,5 @@ jobs:
           token: ${{ steps.app-token.outputs.token }}
           config-file: .release-please-config.json
           manifest-file: .release-please-manifest.json
-          # Phase 36 safety guard: no tag or GitHub release can be created.
-          # Phase 40 removes this when the draft/publish train exists.
-          skip-github-release: true
+          # This run creates a draft release and a tag at the action's `sha`
+          # output. The publish train validates and publishes that draft.
