@@ -52,8 +52,10 @@ The current `Release` workflow trigger is preview-only: only
 The three-part `vX.Y.Z` release train is the Phase 40 deliverable, so a
 `vX.Y.Z` tag will not trigger `Release` until Phase 40 lands.
 
-The release-please baseline is `bootstrap-sha`, the commit that introduced the
-manifest. The first automated release is forced with a `Release-As: 0.20.0`
+The release-please baseline is `bootstrap-sha`, the `v0.19` milestone commit
+(`ab306ff`), so the first changelog starts after it. It is not the commit that
+introduced `.release-please-manifest.json`; do not move it forward to that
+commit. The first automated release is forced with a `Release-As: 0.20.0`
 footer on a commit after that baseline. Do not use `last-release-sha`: it is
 never ignored and would pin every future changelog to that point.
 
