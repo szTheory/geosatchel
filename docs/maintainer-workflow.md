@@ -167,11 +167,15 @@ or not contained in `origin/main`, and refuses a local `main` that is ahead of
 `origin/main`. It passes only for a pushed SHA contained in `origin/main`, and
 the `Release` workflow runs the same script with `$GITHUB_SHA`.
 
-`RELEASE_PLEASE_TOKEN` is the Phase 39 prerequisite: a GitHub App installation
-token with Contents, Pull requests and Issues write. Phase 36 falls back to
-`github.token`, which requires the repository setting "Allow GitHub Actions to
-create and approve pull requests". Enable it under Settings, Actions, General,
-Workflow permissions; without it the release PR is never created.
+`RELEASE_PLEASE_APP_ID` and `RELEASE_PLEASE_APP_PRIVATE_KEY` are the GitHub App
+ID and private key for an App with Contents, Pull requests and Issues write.
+Create the App under Settings, Developer settings, GitHub Apps, install it on
+this repository only, and store those two repository secrets. `release-please.yml`
+and `release-pr-automation.yml` mint an installation token per run with the
+pinned `actions/create-github-app-token` action, so no installation token is
+stored and no hourly refresh is needed. Both workflows run a preflight step that
+fails with a clear message when either secret is unset. There is no fallback to
+the workflow token.
 
 Phase 36 sets `skip-github-release: true`, so merging a release PR creates no
 tag and no GitHub release; Phase 40 removes the guard when the release train is
@@ -183,3 +187,27 @@ The `.info` reconciliation is deliberate: release-please bumps `version.txt`,
 `.release-please-manifest.json` and the annotated line above. A clean configure
 emits the same version into the generated `.info`, and `version-consistency`
 proves every copy agrees. Do not hand-edit the generated `.info`.
+
+### Release PR automation
+
+`.github/workflows/release-pr-automation.yml` runs when the `CI gate` workflow
+completes and when a pull request is `labeled` or marked `ready_for_review`. It
+resolves open pull requests for the run's head SHA and keeps only release pull
+requests whose head branch starts with `release-please--`. It reads the
+`ci-gate` check-run for the exact head SHA and requires `status: completed` and
+`conclusion: success`, refusing with the SHA and conclusion when the gate is
+missing or not green. It derives `vX.Y.Z` from the title
+`chore(main): release X.Y.Z` and skips when the tag already exists. It merges
+with `gh pr merge PR_NUMBER --auto --squash --match-head-commit SHA`. A moved
+head is refused with the expected and actual SHAs. The merge uses the token
+minted by `steps.app-token.outputs.token`, never `GITHUB_TOKEN`, because a
+`GITHUB_TOKEN` merge starts no downstream `push: main` workflow. Repository
+Settings, General, Pull Requests must have Allow auto-merge enabled.
+
+### GITHUB_TOKEN-only rehearsal
+
+On a scratch branch and a scratch workflow triggered by a push to that branch,
+merge a pull request with `GITHUB_TOKEN` and confirm no downstream workflow run
+starts, then merge with the token minted from the App and confirm the downstream
+run starts. Delete the scratch branch and workflow afterwards. The owner gate
+records the observed result below it.
