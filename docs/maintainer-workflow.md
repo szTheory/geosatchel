@@ -36,3 +36,6 @@ when `main` has changed, on manual dispatch, and on pull requests that edit it
 or the release workflow. Pushing a `v0.1.0-preview.*` tag runs `Release`, which creates a
 draft prerelease only after Linux, macOS and Windows all pass. Publish the
 draft by hand.
+
+The current version is 0.19.0 <!-- x-release-please-version -->, read from
+`version.txt`.
