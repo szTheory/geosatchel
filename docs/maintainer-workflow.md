@@ -62,7 +62,7 @@ or the release workflow. Pushing a `v0.1.0-preview.*` tag runs `Release`, which 
 draft prerelease only after Linux, macOS and Windows all pass. Publish the
 draft by hand.
 
-The current version is 0.19.0 <!-- x-release-please-version -->, read from
+The current version is 0.20.0 <!-- x-release-please-version -->, read from
 `version.txt`.
 
 ## Packaging
