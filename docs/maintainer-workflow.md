@@ -215,6 +215,7 @@ records the observed result below it.
 Observed result: release PR #6, created by `GITHUB_TOKEN`, produced three
 `action_required` `ci-gate` runs with zero jobs (50575511610, 50575684620,
 50577576229), so no downstream check ran. After the App secrets were stored,
-run 50653810499 executed the full `ci-gate` on the PR head, and merging PR #6 at
+run 50653810499 executed the full `ci-gate` on the PR head, and the green run
+50656970254 on head `b145add` authorized the merge. Merging PR #6 at
 2026-12-20T17:44:09Z with the minted App token started the downstream
 `release-please` push run 50658493189 successfully.
