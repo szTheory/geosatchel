@@ -25,8 +25,27 @@ configure_file(
 
 include(CTest)
 include(GNUInstallDirs)
+# The packaging target and the Python test suite both need the interpreter, so
+# resolve it once here even when BUILD_TESTING is off.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 option(GS_TEST_VBLANK_MUTATION "Deliberately delay vblank by one tick" OFF)
 option(GS_BUILD_LIBFUTURO "Build the pinned diagnostic libfuturo SDK" OFF)
+option(GS_PACKAGE_TESTS "Register the real-archive package tests" OFF)
+set(GS_PACKAGE_OUT "${CMAKE_BINARY_DIR}/package" CACHE PATH "Package output directory")
+set(GS_GLIBC_MAX "2.35" CACHE STRING "Maximum GLIBC symbol version")
+set(GS_PACKAGE_PLATFORM "" CACHE STRING "Packaging platform id")
+
+if(NOT GS_PACKAGE_PLATFORM)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+        set(GS_PACKAGE_PLATFORM "linux-x86_64")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64")
+        set(GS_PACKAGE_PLATFORM "macos-arm64")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Windows" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$")
+        set(GS_PACKAGE_PLATFORM "windows-x86_64")
+    else()
+        message(STATUS "Packaging is unsupported on this host; set GS_PACKAGE_PLATFORM to package.")
+    endif()
+endif()
 
 function(gs_c_target target)
     set_target_properties(${target} PROPERTIES
@@ -54,7 +73,6 @@ target_link_libraries(geosatchel-diagnostic PRIVATE geosatchel)
 gs_c_target(geosatchel-diagnostic)
 
 if(BUILD_TESTING)
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(fixture_dir "${CMAKE_CURRENT_BINARY_DIR}/fixtures")
     set(diag_cart "${fixture_dir}/color-diagnostic.ngc")
     set(original_rom "${fixture_dir}/original-diagnostic.bios")
@@ -121,7 +139,8 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/docs/maintainer-workflow.md"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/package-preview.sh"
         "$<TARGET_FILE:gs-version-test>"
-        "${PROJECT_VERSION}")
+        "${PROJECT_VERSION}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/package.py")
     add_test(NAME original-runner COMMAND geosatchel-diagnostic --original-firmware
         "${original_rom}" "${original_cart}")
     add_executable(gs-state-test tests/state.c)
@@ -160,4 +179,26 @@ endif()
 option(GS_BUILD_LIBRETRO "Build the shared libretro core" OFF)
 if(GS_BUILD_LIBRETRO)
     add_subdirectory(adapters/libretro)
+    if(GS_PACKAGE_PLATFORM)
+        add_custom_target(gs-package
+            COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tools/package.py" package
+                --source "${CMAKE_CURRENT_SOURCE_DIR}"
+                --build "${CMAKE_CURRENT_BINARY_DIR}"
+                --platform "${GS_PACKAGE_PLATFORM}"
+                --glibc-max "${GS_GLIBC_MAX}"
+                --out "${GS_PACKAGE_OUT}"
+            DEPENDS geosatchel-libretro
+            COMMENT "Packaging ${GS_PACKAGE_PLATFORM}")
+        if(TARGET gs-fixtures)
+            add_dependencies(gs-package gs-fixtures)
+        endif()
+    endif()
+endif()
+
+# The ordinary diagnostic build runs on a newer host glibc, so only the
+# packaging workflow, which builds in the recorded baseline container and runs
+# gs-package first, enables this real-archive check.
+if(BUILD_TESTING AND GS_PACKAGE_TESTS AND GS_BUILD_LIBRETRO)
+    add_test(NAME package-allowlist COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/package.py" verify --out "${GS_PACKAGE_OUT}")
 endif()

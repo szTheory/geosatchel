@@ -68,6 +68,20 @@ def test_packaging(script_path, authored):
         "read version.txt instead")
 
 
+def test_packaging_tool(path, authored):
+    script = path.read_text()
+    assert "version.txt" in script, (
+        f"{path}: does not read version.txt")
+    assert "SOURCE.txt" in script, (
+        f"{path}: does not write SOURCE.txt")
+    assert "version=" in script, (
+        f"{path}: does not write a version= line into SOURCE.txt")
+    hardcoded = re.findall(r"\b\d+\.\d+\.\d+\b", script)
+    assert hardcoded == [], (
+        f"{path}: hardcoded semantic version(s) {hardcoded!r}; "
+        "read version.txt instead")
+
+
 def check_raises(func, *args):
     try:
         func(*args)
@@ -108,13 +122,14 @@ def test_cmake_derivation(repo, mutated_authored):
 def copy_repo(repo_root, destination):
     def ignore(directory, names):
         return [name for name in names
-                if name in (".git", "build", ".planning", ".local")]
+                if name in (".git", ".planning", ".local")
+                or name.startswith("build")]
 
     shutil.copytree(repo_root, destination, ignore=ignore)
 
 
 def test_mutations(authored, authored_path, info_path, docs_path, script_path,
-                   project_version):
+                   project_version, package_path):
     with tempfile.TemporaryDirectory(
             prefix="geosatchel-version-consistency-") as root:
         repo = Path(root) / "repo"
@@ -125,6 +140,7 @@ def test_mutations(authored, authored_path, info_path, docs_path, script_path,
         shutil.copyfile(info_path, temp_info_path)
         temp_docs_path = repo / "docs/maintainer-workflow.md"
         temp_script_path = repo / "tools/package-preview.sh"
+        temp_package_path = repo / "tools/package.py"
 
         # Change only the authored copy: the derived CMake and .info copies must reject it.
         original_authored = temp_authored_path.read_text()
@@ -161,6 +177,13 @@ def test_mutations(authored, authored_path, info_path, docs_path, script_path,
         check_raises(test_packaging, temp_script_path, authored)
         temp_script_path.write_text(original_script)
 
+        # Change only the Python packager: a hardcoded version must be rejected.
+        original_package = temp_package_path.read_text()
+        temp_package_path.write_text(original_package.replace(
+            "version = read_version(source)", 'version = "9.9.9"', 1))
+        check_raises(test_packaging_tool, temp_package_path, authored)
+        temp_package_path.write_text(original_package)
+
 
 def main():
     authored_path = Path(sys.argv[1]).resolve()
@@ -169,6 +192,7 @@ def main():
     script_path = Path(sys.argv[4]).resolve()
     probe_path = Path(sys.argv[5]).resolve()
     project_version = sys.argv[6]
+    package_path = Path(sys.argv[7]).resolve()
 
     authored = test_authored(authored_path)
     test_cmake_version(project_version, authored)
@@ -176,8 +200,9 @@ def main():
     test_info_version(info_path, authored)
     test_docs_version(docs_path, authored)
     test_packaging(script_path, authored)
+    test_packaging_tool(package_path, authored)
     test_mutations(authored, authored_path, info_path, docs_path, script_path,
-                   project_version)
+                   project_version, package_path)
     print(f"version-consistency: {authored}")
 
 
