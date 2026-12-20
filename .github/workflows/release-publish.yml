@@ -1,0 +1,173 @@
+name: Release publish
+
+# The one push-to-main release train: release-please, package, assemble, then
+# (in later plans) publish and verify. This is the only release-please
+# invocation on `push: main`: a second direct trigger would race the train, and
+# one of the two runs would always read release_created=false and stop it.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-publish
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    # The reusable step owns the App credential preflight, the per-run token
+    # minting and the release-please action. A `uses:` job exposes the called
+    # workflow's `on.workflow_call.outputs` directly, so no outputs block is
+    # declared here. A reusable-workflow call cannot carry a job timeout; the
+    # called job keeps its own.
+    uses: ./.github/workflows/release-please.yml
+    secrets: inherit
+
+  package:
+    # Package the release commit, not the workflow head, so the archives carry
+    # the tagged commit in SOURCE.txt. A reusable-workflow call cannot carry a
+    # job timeout; the called jobs keep their own measured timeouts.
+    needs: release-please
+    if: needs.release-please.outputs.released == 'true'
+    uses: ./.github/workflows/package.yml
+    with:
+      ref: ${{ needs.release-please.outputs.sha }}
+
+  assemble:
+    needs: [release-please, package]
+    runs-on: ubuntu-latest
+    # 5-minute floor: no recorded run of this job exists yet, so the basis is
+    # the floor, max(5, ceil(0 * 1.5 / 60)) = 5. A measured budget replaces it
+    # after the first run (CI-04).
+    timeout-minutes: 5
+    # GH_REPO only configures `gh`; REPO is the plain shell variable that the
+    # `gh api "repos/$REPO/..."` calls expand, so both are required.
+    env:
+      GH_REPO: ${{ github.repository }}
+      REPO: ${{ github.repository }}
+      RELEASE_ID: ${{ needs.release-please.outputs.id }}
+      TAG: ${{ needs.release-please.outputs.tag }}
+      SHA: ${{ needs.release-please.outputs.sha }}
+    steps:
+      - name: Check out the release commit
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ needs.release-please.outputs.sha }}
+          persist-credentials: false
+
+      # The release SHA is the merge commit of the release PR, so the checkout
+      # is normally the tree the PR landed. This guard catches a release cut
+      # before the train landed (an earlier tree without install.sh or
+      # tools/package.py) rather than a wrong checkout.
+      - name: Guard the release tree and commit
+        run: |
+          if ! test -f install.sh; then
+            echo "::error::install.sh is missing at the release commit $SHA."
+            exit 1
+          fi
+          if ! test -f tools/package.py; then
+            echo "::error::tools/package.py is missing at the release commit $SHA."
+            exit 1
+          fi
+          head=$(git rev-parse HEAD)
+          if [ "$head" != "$SHA" ]; then
+            echo "::error::checked out $head but the release sha is $SHA."
+            exit 1
+          fi
+
+      - name: Download the platform archives
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: package-*
+          path: artifacts
+
+      - name: Assemble the five release assets
+        run: |
+          rm -rf dist
+          mkdir -p dist
+          cp artifacts/package-linux-x86_64/*.tar.gz dist/
+          cp artifacts/package-macos-arm64/*.tar.gz dist/
+          cp artifacts/package-windows-x86_64/*.tar.gz dist/
+          cat artifacts/package-linux-x86_64/SHA256SUMS \
+              artifacts/package-macos-arm64/SHA256SUMS \
+              artifacts/package-windows-x86_64/SHA256SUMS > dist/SHA256SUMS
+          cp install.sh dist/
+          (cd dist && sha256sum install.sh >> SHA256SUMS)
+
+      - name: Verify the release assets
+        run: python3 -I tools/package.py verify --out dist --assets release
+
+      - name: Mint the GitHub App installation token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+
+      # `gh release upload` resolves its argument as a tag name only, so the
+      # draft is addressed by release ID and uploaded through the release's own
+      # upload_url. The token is passed only through this step's env and sent
+      # as an explicit bearer header; it is never echoed.
+      - name: Upload the five assets by release ID
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          existing=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets" --jq '.[].name')
+          if [ -n "$existing" ]; then
+            echo "::error::draft release $RELEASE_ID already carries assets: $existing"
+            exit 1
+          fi
+          upload_url=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .upload_url \
+            | sed 's/{[^}]*}$//')
+          for file in dist/*; do
+            name=$(basename "$file")
+            echo "uploading $name"
+            gh api --method POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              --input "$file" \
+              "$upload_url?name=$name"
+          done
+
+      - name: Assert the draft carries exactly the five assets
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          actual=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets" --jq '.[].name' | sort)
+          expected=$(printf '%s\n' \
+            geosatchel-libretro-linux-x86_64.tar.gz \
+            geosatchel-libretro-macos-arm64.tar.gz \
+            geosatchel-libretro-windows-x86_64.tar.gz \
+            install.sh \
+            SHA256SUMS | sort)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::draft release $RELEASE_ID assets differ from the tested five."
+            echo "expected:"
+            printf '%s\n' "$expected"
+            echo "actual:"
+            printf '%s\n' "$actual"
+            exit 1
+          fi
+          empty=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets" \
+            --jq '.[] | select(.size == 0) | .name')
+          if [ -n "$empty" ]; then
+            echo "::error::draft release $RELEASE_ID has zero-byte asset(s): $empty"
+            exit 1
+          fi
+
+      - name: Re-download the draft and re-hash every asset
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          rm -rf uploaded
+          gh release download "$TAG" --dir uploaded
+          (cd uploaded && sha256sum -c ../dist/SHA256SUMS)
+
+      - name: Upload the tested digests
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-tested-digests
+          path: dist/SHA256SUMS
+          if-no-files-found: error

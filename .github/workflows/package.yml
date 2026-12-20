@@ -8,6 +8,12 @@ name: Package
 # filter: the release pull request must always package.
 on:
   workflow_call:
+    inputs:
+      ref:
+        description: Commit to package; an empty value uses the caller's commit.
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -33,6 +39,7 @@ jobs:
           apt-get install -y --no-install-recommends ca-certificates cmake gcc git libc6-dev binutils python3 tar gzip make
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       # Inside the container the checkout is owned by the runner uid, so git
       # refuses it with "dubious ownership" and the packager would read the
@@ -69,6 +76,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DPython3_EXECUTABLE="$(command -v python3)"
@@ -100,6 +108,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DPython3_EXECUTABLE="$(Get-Command python).Source"
