@@ -77,6 +77,34 @@ def check_raises(func, *args):
         f"{func.__name__} did not reject the mutated copy: {args!r}")
 
 
+def test_cmake_derivation(repo, mutated_authored):
+    """Reconfigure the mutated copy and prove CMake reads version.txt.
+
+    A hardcoded project(VERSION ...) or GS_VERSION would leave the configured
+    PROJECT_VERSION and generated .info at the original value, so this case
+    fails instead of passing on two copies of the same stale build.
+    """
+    cmake = shutil.which("cmake")
+    assert cmake is not None, "cmake is required to prove the version derivation"
+    build_dir = repo / "build-check"
+    done = subprocess.run(
+        [cmake, "-S", str(repo), "-B", str(build_dir),
+         "-DGS_BUILD_LIBRETRO=OFF"],
+        capture_output=True, text=True)
+    assert done.returncode == 0, (
+        f"cmake configure of the mutated copy failed: {done.stderr.strip()}")
+    cache = (build_dir / "CMakeCache.txt").read_text()
+    match = re.search(
+        r"^CMAKE_PROJECT_VERSION:[A-Z]+=(.*)$", cache, re.MULTILINE)
+    assert match is not None, "configured tree has no CMAKE_PROJECT_VERSION"
+    got = match.group(1).strip()
+    assert got == mutated_authored, (
+        f"configured PROJECT_VERSION {got!r} != {mutated_authored!r} "
+        "from version.txt")
+    test_info_version(
+        build_dir / "adapters/libretro/geosatchel_libretro.info", mutated_authored)
+
+
 def copy_repo(repo_root, destination):
     def ignore(directory, names):
         return [name for name in names
@@ -104,6 +132,7 @@ def test_mutations(authored, authored_path, info_path, docs_path, script_path,
         mutated_authored = test_authored(temp_authored_path)
         check_raises(test_cmake_version, project_version, mutated_authored)
         check_raises(test_info_version, temp_info_path, mutated_authored)
+        test_cmake_derivation(repo, mutated_authored)
         temp_authored_path.write_text(original_authored)
 
         # Change only the generated .info copy.
