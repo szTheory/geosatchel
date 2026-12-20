@@ -1,7 +1,7 @@
 name: Release publish
 
-# The one push-to-main release train: release-please, package, assemble, then
-# (in later plans) publish and verify. This is the only release-please
+# The one push-to-main release train: release-please, package, assemble,
+# publish and verify. This is the only release-please
 # invocation on `push: main`: a second direct trigger would race the train, and
 # one of the two runs would always read release_created=false and stop it.
 on:
@@ -171,3 +171,111 @@ jobs:
           name: release-tested-digests
           path: dist/SHA256SUMS
           if-no-files-found: error
+
+  publish:
+    needs: [release-please, assemble]
+    # The release environment scopes the one public transition. It carries no
+    # required reviewers: the maintainer is solo, so the automated draft
+    # validation above is the gate, and a reviewer rule would only stop the
+    # train against itself.
+    environment: release
+    runs-on: ubuntu-latest
+    # 5-minute floor: no recorded run of this job exists yet, so the basis is
+    # the floor, max(5, ceil(0 * 1.5 / 60)) = 5. A measured budget replaces it
+    # after the first run (CI-04).
+    timeout-minutes: 5
+    outputs:
+      immutable: ${{ steps.immutability.outputs.immutable }}
+    # GH_REPO only configures `gh`; REPO is the plain shell variable that the
+    # `gh api "repos/$REPO/..."` calls expand, so both are required.
+    env:
+      GH_REPO: ${{ github.repository }}
+      REPO: ${{ github.repository }}
+      TAG: ${{ needs.release-please.outputs.tag }}
+      RELEASE_ID: ${{ needs.release-please.outputs.id }}
+      SHA: ${{ needs.release-please.outputs.sha }}
+    steps:
+      - name: Mint the GitHub App installation token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+
+      # The draft may only become public when it is exactly the validated five.
+      # Anything else is refused before the PATCH, so the environment-scoped
+      # step never publishes an unvalidated release.
+      - name: Require a draft with exactly the five assets
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          state=$(gh api "repos/$REPO/releases/$RELEASE_ID" \
+            --jq '"\(.draft) \(.prerelease)"')
+          if [ "$state" != "true false" ]; then
+            echo "::error::release $RELEASE_ID is not a draft with prerelease=false ($state); refusing to publish outside the owner environment gate."
+            exit 1
+          fi
+          actual=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets" \
+            --jq '.[].name' | sort)
+          expected=$(printf '%s\n' \
+            geosatchel-libretro-linux-x86_64.tar.gz \
+            geosatchel-libretro-macos-arm64.tar.gz \
+            geosatchel-libretro-windows-x86_64.tar.gz \
+            install.sh \
+            SHA256SUMS | sort)
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::release $RELEASE_ID does not carry exactly the five validated assets; refusing to publish outside the owner environment gate."
+            echo "expected:"
+            printf '%s\n' "$expected"
+            echo "actual:"
+            printf '%s\n' "$actual"
+            exit 1
+          fi
+
+      # make_latest is a string enum in the REST schema, so it is sent with -f
+      # (raw string); draft and prerelease are booleans and use -F.
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" \
+            -F draft=false -F prerelease=false -f make_latest=true
+          state=$(gh api "repos/$REPO/releases/$RELEASE_ID" \
+            --jq '"\(.draft) \(.prerelease)"')
+          if [ "$state" != "false false" ]; then
+            echo "::error::release $RELEASE_ID did not publish as draft=false prerelease=false ($state)."
+            exit 1
+          fi
+
+      - name: Assert releases/latest resolves to the tag
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          observed=
+          for _ in $(seq 1 10); do
+            observed=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+            if [ "$observed" = "$TAG" ]; then
+              echo "releases/latest resolves to $observed"
+              exit 0
+            fi
+            sleep 3
+          done
+          echo "::error::releases/latest resolved to $observed on the last attempt; expected $TAG."
+          exit 1
+
+      # The repository's immutable-release setting is not exposed by the REST
+      # API, so the post-publish attestation check is the authoritative signal.
+      # When it fails, the verify job's re-download plus SHA-256 is the stated
+      # proof; verification is never claimed.
+      - name: Prove immutability or record the fallback
+        id: immutability
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          if gh release verify "$TAG"; then
+            echo "immutable=true" >> "$GITHUB_OUTPUT"
+            echo "Immutability proven by the published release attestation for $TAG." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "immutable=false" >> "$GITHUB_OUTPUT"
+            echo "No release attestation for $TAG; the re-download plus SHA-256 comparison is the stated proof instead." >> "$GITHUB_STEP_SUMMARY"
+          fi
