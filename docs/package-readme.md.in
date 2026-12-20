@@ -1,0 +1,29 @@
+# geosatchel libretro package
+
+This `@PLATFORM@` libretro package ships the geosatchel core, the original
+project firmware and two original Pocket Color witness cartridges. It is
+release @VERSION@.
+
+Verify the files with `sha256sum -c SHA256SUMS` from the extracted directory.
+
+## Contents
+
+- `@CORE@` and `geosatchel_libretro.info` — the libretro core and its metadata.
+- `geosatchel-boot.bios` — original project firmware for the frontend system
+  directory.
+- `boot-witness.ngc` and `progress-witness.ngc` — original witness cartridges.
+- `LICENSE`, `THIRD-PARTY-NOTICES` and `SOURCE.txt` — provenance.
+- `README.md` and `SHA256SUMS` — this file and the file digests.
+
+## Platform limits
+
+@LIMITS@
+
+## Release notes
+
+Release @VERSION@ is a version-free archive for this platform, so
+`releases/latest/download/@CORE@` and the sibling asset names stay stable
+across releases.
+
+Use `SOURCE.txt` and `SHA256SUMS` to identify the exact files when reporting
+a result.
