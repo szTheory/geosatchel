@@ -213,6 +213,30 @@ def test_docs(root):
         f"x-release-please-version line, got {len(release_please)}")
 
 
+def test_release_notes(root):
+    """The release-notes source states the limits and stays version-free."""
+    path = root / "docs" / "release-notes.md"
+    assert path.is_file(), f"missing {path}"
+    text = path.read_text()
+    required = [
+        "arm64",
+        "static C runtime",
+        "cartridge flash persistence",
+        "Ubuntu 22.04",
+    ]
+    for phrase in required:
+        assert phrase in text, (
+            f"docs/release-notes.md is missing {phrase!r}")
+    baseline = cmake_glibc_default(root)
+    assert baseline in text, (
+        "docs/release-notes.md does not state the configured glibc floor "
+        f"{baseline!r}")
+    assert "@" not in text, (
+        "docs/release-notes.md still carries an @ placeholder")
+    assert not re.search(r"\bv\d+\.\d+\.\d+", text), (
+        "docs/release-notes.md carries a project-version tag literal")
+
+
 def main():
     test_triggers()
     test_permissions()
@@ -224,8 +248,10 @@ def main():
     test_pinned_actions()
     test_preview_path()
     test_docs(root)
+    test_release_notes(root)
     print("package-workflow: three native packaging jobs with determinism, "
-          "verification and upload, plus the recorded packaging contract")
+          "verification and upload, the packaging contract and the "
+          "release-notes limits")
 
 
 if __name__ == "__main__":
