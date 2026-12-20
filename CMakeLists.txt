@@ -99,6 +99,13 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/.release-please-config.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/.release-please-manifest.json"
         "${CMAKE_CURRENT_SOURCE_DIR}/.github/workflows/release-please.yml")
+    # The preflight is POSIX sh and drives throwaway git remotes, so Windows
+    # never registers it; the test also skips itself if invoked there.
+    if(UNIX)
+        add_test(NAME release-preflight COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-preflight.test.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/release-preflight.sh")
+    endif()
     add_executable(gs-version-test tests/version.c)
     target_include_directories(gs-version-test PRIVATE include)
     target_link_libraries(gs-version-test PRIVATE geosatchel)
