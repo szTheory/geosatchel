@@ -34,6 +34,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
+      # Inside the container the checkout is owned by the runner uid, so git
+      # refuses it with "dubious ownership" and the packager would read the
+      # tree as not a work tree. Mark the workspace safe before packaging.
+      - name: Mark the workspace safe for git
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON
       - name: Build
