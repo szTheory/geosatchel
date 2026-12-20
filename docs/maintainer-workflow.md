@@ -26,10 +26,35 @@ publishing the original content or log.
 
 ## CI and releases
 
-Pull requests run on Linux only: the `diagnostic` and `private-paths` checks.
-Protect `main` by requiring exactly those two. Leave the `Platforms` jobs out,
-because they do not run on ordinary pull requests and a required check that
-never reports blocks the merge.
+Pull requests run through one `ci-gate` workflow on Linux. `ci-gate` aggregates
+the `diagnostic`, `private-paths` and `package` jobs: a failing constituent makes
+it red, and all three green makes it green. Protect `main` by requiring
+exactly `ci-gate`; the prior `diagnostic` and `private-paths` contexts are
+replaced, not added to. Leave the `Platforms` jobs out, because they do not run
+on ordinary pull requests and a required check that never reports blocks the
+merge.
+
+The package rehearsal runs on every pull request from `ci.yml` with no path
+filter, so a release pull request always packages. `tests/ci-gate.test.py` runs
+in the `diagnostic` job and again in `ci-gate`, so a structural regression fails
+the same pull request that introduces it.
+
+Set the required check with this command:
+
+    gh api -X PATCH repos/szTheory/geosatchel/branches/main/protection/required_status_checks \
+      -H "Accept: application/vnd.github+json" \
+      --input - <<'JSON'
+    {"strict": false, "contexts": ["ci-gate"]}
+    JSON
+
+Read it back with this command:
+
+    gh api repos/szTheory/geosatchel/branches/main/protection/required_status_checks \
+      --jq '{strict: .strict, contexts: .contexts}'
+
+The owner may apply the same setting in the GitHub UI: Settings, Branches,
+`main` branch protection, require the single status check `ci-gate`, and leave
+"Require branches to be up to date before merging" off.
 
 `Platforms` runs the full gate on macOS and the core tests on Windows, weekly
 when `main` has changed, on manual dispatch, and on pull requests that edit it

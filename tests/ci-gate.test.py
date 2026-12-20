@@ -186,6 +186,32 @@ def test_pinned_actions():
                 f"{name}: uses {reference!r} has no '# vX.Y.Z' comment")
 
 
+def test_docs(path):
+    """The maintainer docs must record the active check and the exact command."""
+    assert path.is_file(), f"missing {path}"
+    text = path.read_text()
+    required = [
+        "exactly `ci-gate`",
+        "gh api -X PATCH "
+        "repos/szTheory/geosatchel/branches/main/protection/required_status_checks",
+        '"contexts": ["ci-gate"]',
+        '"strict": false',
+        "replaced",
+        "tests/ci-gate.test.py",
+    ]
+    for phrase in required:
+        assert phrase in text, (
+            f"docs/maintainer-workflow.md is missing {phrase!r}")
+    stale = [
+        "requiring exactly those two",
+        "the `diagnostic` and `private-paths` checks",
+    ]
+    for phrase in stale:
+        assert phrase not in text, (
+            f"docs/maintainer-workflow.md still names the old required set: "
+            f"{phrase!r}")
+
+
 def main():
     test_one_entry_point()
     test_called_triggers()
@@ -193,6 +219,7 @@ def main():
     test_gate()
     test_timeouts()
     test_pinned_actions()
+    test_docs(root / "docs" / "maintainer-workflow.md")
     print("ci-gate: one pull-request entry point with three reusable constituents")
 
 
