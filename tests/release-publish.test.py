@@ -393,6 +393,31 @@ def test_pinned_actions():
             f"{WORKFLOW}: uses {reference!r} has no '# vX.Y.Z' comment")
 
 
+def test_docs(path):
+    """The maintainer docs must record the publish train, environment and recovery."""
+    assert path.is_file(), f"missing {path}"
+    text = path.read_text()
+    required = [
+        "release-publish.yml",
+        "environment: release",
+        "no required reviewers",
+        "immutable-releases",
+        "gh release verify",
+        "docs/releases/",
+        "releases/latest/download/install.sh",
+        "cleanup-tag",
+        "gh release delete",
+        "autorelease: pending",
+        "Release-As",
+        "Release train and publishing",
+        "Release environment and immutability",
+        "max(5, ceil(seconds * 1.5 / 60))",
+    ]
+    for phrase in required:
+        assert phrase in text, (
+            f"docs/maintainer-workflow.md is missing {phrase!r}")
+
+
 def main():
     test_triggers()
     test_jobs()
@@ -404,6 +429,7 @@ def main():
     test_invoked()
     test_package_ref()
     test_pinned_actions()
+    test_docs(root / "docs" / "maintainer-workflow.md")
     print("release-publish: the draft train packages the release sha, "
           "validates exactly five assets, uploads by release ID, re-hashes "
           "the draft, publishes under the release environment and re-verifies "
