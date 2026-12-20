@@ -93,6 +93,12 @@ if(BUILD_TESTING)
     add_test(NAME line-ratio COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/line-ratio.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/line-ratio.py")
+    add_test(NAME release-config COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-config.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/version.txt"
+        "${CMAKE_CURRENT_SOURCE_DIR}/.release-please-config.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/.release-please-manifest.json"
+        "${CMAKE_CURRENT_SOURCE_DIR}/.github/workflows/release-please.yml")
     add_executable(gs-version-test tests/version.c)
     target_include_directories(gs-version-test PRIVATE include)
     target_link_libraries(gs-version-test PRIVATE geosatchel)
