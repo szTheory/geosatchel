@@ -38,9 +38,9 @@ jobs:
   assemble:
     needs: [release-please, package]
     runs-on: ubuntu-latest
-    # 5-minute floor: no recorded run of this job exists yet, so the basis is
-    # the floor, max(5, ceil(0 * 1.5 / 60)) = 5. A measured budget replaces it
-    # after the first run (CI-04).
+    # 5-minute floor: 21 s in
+    # https://github.com/szTheory/geosatchel/actions/runs/50674579808, so
+    # max(5, ceil(21 * 1.5 / 60)) = 5.
     timeout-minutes: 5
     # GH_REPO only configures `gh`; REPO is the plain shell variable that the
     # `gh api "repos/$REPO/..."` calls expand, so both are required.
@@ -180,9 +180,9 @@ jobs:
     # train against itself.
     environment: release
     runs-on: ubuntu-latest
-    # 5-minute floor: no recorded run of this job exists yet, so the basis is
-    # the floor, max(5, ceil(0 * 1.5 / 60)) = 5. A measured budget replaces it
-    # after the first run (CI-04).
+    # 5-minute floor: 8 s in
+    # https://github.com/szTheory/geosatchel/actions/runs/50674579808, so
+    # max(5, ceil(8 * 1.5 / 60)) = 5.
     timeout-minutes: 5
     outputs:
       immutable: ${{ steps.immutability.outputs.immutable }}
@@ -283,11 +283,11 @@ jobs:
   verify:
     needs: [release-please, publish]
     runs-on: ubuntu-latest
-    # 10-minute budget: no recorded run of this job exists. The basis is the
-    # 5-minute floor plus the 93 s diagnostic build measured in run
-    # 50537685682, so ceil((300 + 93) * 1.5 / 60) = 10. A measured budget
-    # replaces it after the first run (CI-04).
-    timeout-minutes: 10
+    # 5-minute floor: 13 s to the record step in
+    # https://github.com/szTheory/geosatchel/actions/runs/50674579808, so
+    # max(5, ceil(13 * 1.5 / 60)) = 5. The run failed at the record guard, so
+    # the later steps are unmeasured; they are local file work plus one commit.
+    timeout-minutes: 5
     env:
       GH_REPO: ${{ github.repository }}
       REPO: ${{ github.repository }}

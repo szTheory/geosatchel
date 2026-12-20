@@ -22,8 +22,9 @@ permissions:
 jobs:
   release-please:
     runs-on: ubuntu-latest
-    # No recorded run yet: max(5, ceil(0 * 1.5 / 60)) = 5.
-    # Replace with a measured budget in Phase 40 (CI-04).
+    # 5-minute floor: 12 s in
+    # https://github.com/szTheory/geosatchel/actions/runs/50674579808, so
+    # max(5, ceil(12 * 1.5 / 60)) = 5.
     timeout-minutes: 5
     outputs:
       released: ${{ steps.release.outputs.release_created }}

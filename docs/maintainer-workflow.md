@@ -311,7 +311,29 @@ The first published release records the tag, the release URL, the run URL,
 whether `gh release verify` succeeded or the fallback was recorded, and the five
 asset digests.
 
-Observed result: recorded after the first train run.
+Observed result: `v0.20.0` published from
+[run 50674579808](https://github.com/szTheory/geosatchel/actions/runs/50674579808)
+at commit `754e0ed5b423d762eb7d3303a27cd4dbdd70cb15`, with the release at
+[releases/tag/v0.20.0](https://github.com/szTheory/geosatchel/releases/tag/v0.20.0)
+reporting `draft=false`, `prerelease=false` and `releases/latest` resolving to
+the tag. `gh release verify v0.20.0` succeeded against the immutable-release
+attestation, so the immutability proof is the attestation and not the fallback.
+
+| Asset | SHA-256 |
+|-------|---------|
+| `geosatchel-libretro-linux-x86_64.tar.gz` | `b5b2e89da48a93dd0824b0456689afc87b2ec7386fd28ace9be7e3dab9c1dd7a` |
+| `geosatchel-libretro-macos-arm64.tar.gz` | `5f01a69903ae9d4a188c8df402ac775cf0b1bfe99451238c29e2f8d9cfc4ea9a` |
+| `geosatchel-libretro-windows-x86_64.tar.gz` | `65ea9f012a713f55ec05990a6c2e136383fa46ab098ae007260801fc0d9d3771` |
+| `install.sh` | `894556abb7104af260be144e9dca293fc6063295418653474b9729994f3b645a` |
+| `SHA256SUMS` | `8a2df423188d642f99c39b0ad92ca1fa27a7d26635a346ff086f0f3b5e160eab` |
+
+The first run failed after publishing, at the record guard: its drive-letter
+alternative matched the `s:/` in a `https://` link, so every record was
+refused. The guard is now anchored on a non-alphanumeric character, a
+regression test pins both directions, and the record landed in
+[PR #9](https://github.com/szTheory/geosatchel/pull/9). The verify job cannot be
+re-run for an already-published tag, which is why the record needed its own
+commit.
 
 ### GITHUB_TOKEN-only rehearsal
 
