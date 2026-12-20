@@ -23,6 +23,8 @@ jobs:
         run: python3 -I tests/ci-gate.test.py "$GITHUB_WORKSPACE"
       - name: Check the packaging workflow structure
         run: python3 -I tests/package-workflow.test.py "$GITHUB_WORKSPACE"
+      - name: Check the release automation structure
+        run: python3 -I tests/release-automation.test.py "$GITHUB_WORKSPACE"
       - name: Build and verify the native and SDK diagnostic
         run: /usr/bin/time -p tools/check.sh
       - name: Run the tests under AddressSanitizer and UBSan

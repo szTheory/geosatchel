@@ -228,6 +228,17 @@ def test_pinned_actions():
             f"{WORKFLOW}: uses {reference!r} has no '# vX.Y.Z' comment")
 
 
+def test_invoked():
+    """The structural test must run before the build and where the gate is enforced."""
+    pattern = re.compile(
+        r"^\s*run:\s*python3 -I tests/release-automation\.test\.py\b",
+        re.MULTILINE)
+    for name in ("build.yml", "ci.yml"):
+        text = (workflows / name).read_text()
+        assert pattern.search(text), (
+            f"{name} must run tests/release-automation.test.py")
+
+
 def main():
     test_triggers()
     test_structure()
@@ -235,6 +246,7 @@ def main():
     test_gate_step()
     test_merge_step()
     test_pinned_actions()
+    test_invoked()
     print("release-automation: release pull requests merge only on the "
           "exact head SHA's green ci-gate")
 
