@@ -212,6 +212,16 @@ def test_failure_semantics():
         "the success comparisons must be &&-chained so the step can fail")
 
 
+def test_invoked():
+    """The structural test must run where the gate is enforced."""
+    pattern = re.compile(
+        r"^\s*run:\s*python3 -I tests/ci-gate\.test\.py\b", re.MULTILINE)
+    for name in ("build.yml", "ci.yml"):
+        text = (workflows / name).read_text()
+        assert pattern.search(text), (
+            f"{name} must run tests/ci-gate.test.py")
+
+
 def test_timeouts():
     ci_jobs = jobs(load("ci.yml"))
     for job_id, block in ci_jobs.items():
@@ -272,6 +282,7 @@ def main():
     test_callers()
     test_gate()
     test_failure_semantics()
+    test_invoked()
     test_timeouts()
     test_pinned_actions()
     test_docs(root / "docs" / "maintainer-workflow.md")
