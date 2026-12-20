@@ -125,6 +125,22 @@ jobs:
             Get-Content $secondPath
             throw "the two SHA256SUMS files differ"
           }
+      - name: Diagnose a digest mismatch
+        if: failure()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force first, second | Out-Null
+          tar -xzf build/package/geosatchel-libretro-windows-x86_64.tar.gz -C first
+          tar -xzf "$env:RUNNER_TEMP/repeat/geosatchel-libretro-windows-x86_64.tar.gz" -C second
+          $firstRoot = (Resolve-Path first).Path
+          $secondRoot = (Resolve-Path second).Path
+          Get-ChildItem -Recurse -File first | ForEach-Object {
+            $rel = $_.FullName.Substring($firstRoot.Length + 1)
+            $other = Join-Path $secondRoot $rel
+            $a = (Get-FileHash $_.FullName -Algorithm SHA256).Hash
+            $b = if (Test-Path $other) { (Get-FileHash $other -Algorithm SHA256).Hash } else { "MISSING" }
+            Write-Host "$rel $a $b"
+          }
       - name: Verify the archive
         run: python -I tools/package.py verify --out build/package
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
