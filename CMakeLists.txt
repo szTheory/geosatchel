@@ -98,6 +98,14 @@ if(BUILD_TESTING)
     target_link_libraries(gs-version-test PRIVATE geosatchel)
     gs_c_target(gs-version-test)
     add_test(NAME version COMMAND gs-version-test "${GS_VERSION}")
+    add_test(NAME version-consistency COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/version-consistency.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/version.txt"
+        "${CMAKE_CURRENT_BINARY_DIR}/adapters/libretro/geosatchel_libretro.info"
+        "${CMAKE_CURRENT_SOURCE_DIR}/docs/maintainer-workflow.md"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/package-preview.sh"
+        "$<TARGET_FILE:gs-version-test>"
+        "${PROJECT_VERSION}")
     add_test(NAME original-runner COMMAND geosatchel-diagnostic --original-firmware
         "${original_rom}" "${original_cart}")
     add_executable(gs-state-test tests/state.c)
