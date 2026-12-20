@@ -40,7 +40,7 @@ jobs:
       - name: Mark the workspace safe for git
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON -DPython3_EXECUTABLE="$(command -v python3)"
       - name: Build
         run: cmake --build build --parallel
       - name: Package the core
@@ -71,7 +71,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON -DCMAKE_OSX_ARCHITECTURES=arm64
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON -DCMAKE_OSX_ARCHITECTURES=arm64 -DPython3_EXECUTABLE="$(command -v python3)"
       - name: Build
         run: cmake --build build --parallel
       - name: Package the core
@@ -102,7 +102,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DPython3_EXECUTABLE="$(Get-Command python).Source"
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Package the core
