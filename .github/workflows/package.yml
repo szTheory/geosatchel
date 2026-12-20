@@ -1,8 +1,11 @@
-name: Package rehearsal
+name: Package
 
-# Called by ci.yml on every pull request. The package rehearsal is a
-# constituent of the required ci-gate check, never a required check itself, so
-# it carries no path filter: the release pull request must always package.
+# Called by ci.yml on every pull request. Builds the Linux, macOS and Windows
+# archives on their native runners, proves each archive against the packager's
+# allowlist and its platform constraint, and repeats the package to prove the
+# two digest files are identical. The package rehearsal is a constituent of the
+# required ci-gate check, never a required check itself, so it carries no path
+# filter: the release pull request must always package.
 on:
   workflow_call:
 
@@ -10,25 +13,111 @@ permissions:
   contents: read
 
 jobs:
-  package:
+  linux:
     runs-on: ubuntu-latest
-    # 85 s on https://github.com/szTheory/geosatchel/actions/runs/50537685692:
+    # ubuntu:22.04 fixes the GLIBC floor the archive is checked against. The tag
+    # stays here for readers; the digest pins the image bytes (index digest of
+    # the multi-arch manifest).
+    container: ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+    # No run of this job is recorded yet, so the basis is the measured package
+    # rehearsal, 85 s:
     # max(5, ceil(85 * 1.5 / 60)) = 5.
+    # A measured budget replaces it after the first run.
+    timeout-minutes: 5
+    steps:
+      # The container is a bare ubuntu:22.04, so the build tools are installed
+      # before checkout. `make` is the default CMake generator binary.
+      - name: Install the build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates cmake gcc git libc6-dev binutils python3 tar gzip make
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Package the core
+        run: cmake --build build --target gs-package
+      - name: Run the packaging tests
+        run: ctest --test-dir build --output-on-failure -R '^package-(allowlist|linux-glibc|tests)$'
+      - name: Package a second time
+        run: python3 -I tools/package.py package --source . --build build --platform linux-x86_64 --out "$RUNNER_TEMP/repeat"
+      - name: Compare the two digest files
+        run: cmp build/package/SHA256SUMS "$RUNNER_TEMP/repeat/SHA256SUMS"
+      - name: Verify the archive
+        run: python3 -I tools/package.py verify --out build/package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-linux-x86_64
+          path: build/package/
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    # No run of this job is recorded yet, so the basis is the measured macOS
+    # platform build, 122 s:
+    # max(5, ceil(122 * 1.5 / 60)) = 5.
+    # A measured budget replaces it after the first run.
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - run: mkdir "$RUNNER_TEMP/out" && tools/package-preview.sh . "$(git rev-parse HEAD)" "$RUNNER_TEMP/out"
-      - name: Verify the extracted archive
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON -DCMAKE_OSX_ARCHITECTURES=arm64
+      - name: Build
+        run: cmake --build build --parallel
+      - name: Package the core
+        run: cmake --build build --target gs-package
+      - name: Run the packaging tests
+        run: ctest --test-dir build --output-on-failure -R '^package-(allowlist|macos-arch|tests)$'
+      - name: Package a second time
+        run: python3 -I tools/package.py package --source . --build build --platform macos-arm64 --out "$RUNNER_TEMP/repeat"
+      - name: Compare the two digest files
+        run: cmp build/package/SHA256SUMS "$RUNNER_TEMP/repeat/SHA256SUMS"
+      - name: Verify the archive
+        run: python3 -I tools/package.py verify --out build/package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-macos-arm64
+          path: build/package/
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    # No run of this job is recorded yet, so the basis is the measured Windows
+    # core build, 23 s:
+    # max(5, ceil(23 * 1.5 / 60)) = 5.
+    # A measured budget replaces it after the first run.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded
+      - name: Build
+        run: cmake --build build --config Release --parallel
+      - name: Package the core
+        run: cmake --build build --target gs-package --config Release
+      - name: Run the packaging tests
+        run: ctest --test-dir build -C Release --output-on-failure -R '^package-(allowlist|windows-crt|tests)$'
+      - name: Package a second time
+        run: python -I tools/package.py package --source . --build build --platform windows-x86_64 --out "$env:RUNNER_TEMP/repeat"
+      - name: Compare the two digest files
+        shell: pwsh
         run: |
-          cd "$RUNNER_TEMP/out"
-          sha256sum -c ./*.sha256
-          tar -xzf ./*.tar.gz
-          cd ./*/
-          grep -qx "version=$(cat "$GITHUB_WORKSPACE/version.txt")" SOURCE.txt
-          sha256sum -c SHA256SUMS
-          test -f geosatchel_libretro.so && test -f geosatchel_libretro.info \
-            && test -f LICENSE && test -f THIRD-PARTY-NOTICES
-      - name: Load the packaged core
-        run: tools/check-package.sh "$RUNNER_TEMP/out"/*.tar.gz
+          $first = [IO.File]::ReadAllBytes("build/package/SHA256SUMS")
+          $second = [IO.File]::ReadAllBytes("$env:RUNNER_TEMP/repeat/SHA256SUMS")
+          if ($first.Length -ne $second.Length -or (Compare-Object $first $second)) {
+            throw "the two SHA256SUMS files differ"
+          }
+      - name: Verify the archive
+        run: python -I tools/package.py verify --out build/package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: package-windows-x86_64
+          path: build/package/
+          if-no-files-found: error
