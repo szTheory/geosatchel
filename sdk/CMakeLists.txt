@@ -35,7 +35,8 @@ target_include_directories(libfuturo
 set(identity "${sdk_revision}")
 foreach(source IN ITEMS geosatchel.patch profile.c profile.h
         ../src/machine.c ../src/tlcs900h.c ../src/k2ge.c ../src/sound.c ../src/z80.c ../src/psg.c ../src/console.c
-        ../src/flash.c ../src/pocket.h ../include/geosatchel.h)
+        ../src/flash.c ../src/pocket.h ../include/geosatchel.h
+        ../src/version.c ../version.txt)
     set(path "${CMAKE_CURRENT_SOURCE_DIR}/${source}")
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
     file(SHA256 "${path}" digest)

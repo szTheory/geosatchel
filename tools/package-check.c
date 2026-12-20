@@ -295,7 +295,7 @@ int main(int argc, char **argv)
     CHECK(info_value(info_path, "supported_extensions", value, sizeof value));
     CHECK(strcmp(value, "ngc|ngp") == 0);
     CHECK(info_value(info_path, "display_version", value, sizeof value));
-    CHECK(strcmp(value, "0.1.0-dev") == 0);
+    CHECK(strcmp(value, GS_EXPECTED_VERSION) == 0);
     CHECK(info_value(info_path, "core_options", value, sizeof value));
     CHECK(strcmp(value, "true") == 0);
     CHECK(info_value(info_path, "firmware_count", value, sizeof value));
