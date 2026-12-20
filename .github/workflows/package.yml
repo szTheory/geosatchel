@@ -44,7 +44,7 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
       - name: Package the core
-        run: cmake --build build --target gs-package
+        run: python3 -I tools/package.py package --source . --build build --platform linux-x86_64 --out build/package
       - name: Run the packaging tests
         run: ctest --test-dir build --output-on-failure -R '^package-(allowlist|linux-glibc|tests)$'
       - name: Package a second time
@@ -75,7 +75,7 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
       - name: Package the core
-        run: cmake --build build --target gs-package
+        run: python3 -I tools/package.py package --source . --build build --platform macos-arm64 --out build/package
       - name: Run the packaging tests
         run: ctest --test-dir build --output-on-failure -R '^package-(allowlist|macos-arch|tests)$'
       - name: Package a second time
@@ -106,7 +106,7 @@ jobs:
       - name: Build
         run: cmake --build build --config Release --parallel
       - name: Package the core
-        run: cmake --build build --target gs-package --config Release
+        run: python -I tools/package.py package --source . --build build --platform windows-x86_64 --out build/package
       - name: Run the packaging tests
         run: ctest --test-dir build -C Release --output-on-failure -R '^package-(allowlist|windows-crt|tests)$'
       - name: Package a second time
