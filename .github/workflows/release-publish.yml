@@ -387,7 +387,9 @@ jobs:
             printf "| \`SHA256SUMS\` | \`%s\` |\n\n" "$sums_digest"
             printf '%s\n' "$proof"
           } > "docs/releases/$TAG.md"
-          if grep -Eq '/Users/|/home/|\.local/|[A-Za-z]:[\\/]' "docs/releases/$TAG.md"; then
+          # The drive-letter alternative requires a non-alphanumeric before the
+          # letter, so a URL's `s://` is not mistaken for a Windows path.
+          if grep -Eq '/Users/|/home/|\.local/|(^|[^A-Za-z0-9])[A-Za-z]:[\\/]' "docs/releases/$TAG.md"; then
             echo "::error::docs/releases/$TAG.md names a private path."
             exit 1
           fi
