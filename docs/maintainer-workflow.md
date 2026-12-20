@@ -245,8 +245,11 @@ tested `SHA256SUMS`, loads the packaged Linux core with
 `tools/check-package.sh`, and runs the README install line verbatim against
 `releases/latest/download/install.sh`. It then writes `docs/releases/<tag>.md`
 with the tag, the release commit, the five asset digests and one player-visible
-change, refuses the record when it names a private path, commits it with the App
-token, and carries the same record in the job summary.
+change, refuses the record when it names a private path, pushes it to a
+`release-record/<tag>` branch, opens a pull request and enables auto-merge, so
+the record lands through the same `ci-gate` as any other change. A direct push
+is rejected: branch protection requires `ci-gate` on every push, and a fresh
+commit has no CI run. The job summary carries the same record immediately.
 
 ### Release environment and immutability
 
@@ -311,7 +314,39 @@ The first published release records the tag, the release URL, the run URL,
 whether `gh release verify` succeeded or the fallback was recorded, and the five
 asset digests.
 
-Observed result: recorded after the first train run.
+Observed result: `v0.20.0` published from
+[run 50674579808](https://github.com/szTheory/geosatchel/actions/runs/50674579808)
+at commit `754e0ed5b423d762eb7d3303a27cd4dbdd70cb15`, with the release at
+[releases/tag/v0.20.0](https://github.com/szTheory/geosatchel/releases/tag/v0.20.0)
+reporting `draft=false`, `prerelease=false` and `releases/latest` resolving to
+the tag. `gh release verify v0.20.0` succeeded against the immutable-release
+attestation, so the immutability proof is the attestation and not the fallback.
+
+| Asset | SHA-256 |
+|-------|---------|
+| `geosatchel-libretro-linux-x86_64.tar.gz` | `b5b2e89da48a93dd0824b0456689afc87b2ec7386fd28ace9be7e3dab9c1dd7a` |
+| `geosatchel-libretro-macos-arm64.tar.gz` | `5f01a69903ae9d4a188c8df402ac775cf0b1bfe99451238c29e2f8d9cfc4ea9a` |
+| `geosatchel-libretro-windows-x86_64.tar.gz` | `65ea9f012a713f55ec05990a6c2e136383fa46ab098ae007260801fc0d9d3771` |
+| `install.sh` | `894556abb7104af260be144e9dca293fc6063295418653474b9729994f3b645a` |
+| `SHA256SUMS` | `8a2df423188d642f99c39b0ad92ca1fa27a7d26635a346ff086f0f3b5e160eab` |
+
+The first run failed after publishing, at the record guard: its drive-letter
+alternative matched the `s:/` in a `https://` link, so every record was
+refused. The guard is now anchored on a non-alphanumeric character, a
+regression test pins both directions, and the record landed in
+[PR #9](https://github.com/szTheory/geosatchel/pull/9). The verify job cannot be
+re-run for an already-published tag, which is why the record needed its own
+commit.
+
+`v0.20.1` then published from
+[run 50677503087](https://github.com/szTheory/geosatchel/actions/runs/50677503087)
+at commit `91025fb66f6163f8125441608ea3766cf439ab8c`. Its verify job got past
+the record write, so the guard fix held, and failed at the direct push: branch
+protection requires `ci-gate` on every push and a fresh commit has no CI run, so
+GitHub rejected it with `Required status check "ci-gate" is expected`. The
+record now goes to a `release-record/<tag>` branch and lands through an
+auto-merged pull request, which is the same gate as any other change. The
+`v0.20.1` record is committed alongside this note.
 
 ### GITHUB_TOKEN-only rehearsal
 
