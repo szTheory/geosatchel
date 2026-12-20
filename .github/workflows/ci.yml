@@ -43,3 +43,5 @@ jobs:
         run: python3 -I tests/ci-gate.test.py "$GITHUB_WORKSPACE"
       - name: Check the release automation structure
         run: python3 -I tests/release-automation.test.py "$GITHUB_WORKSPACE"
+      - name: Check the installer
+        run: python3 -I tests/install.test.py "$GITHUB_WORKSPACE"

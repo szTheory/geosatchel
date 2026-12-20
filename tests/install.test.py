@@ -108,25 +108,40 @@ def test_missing_checksum_line(fixture, release, asset):
         f"missing checksum line stderr = {done.stderr!r}")
 
 
+def test_invoked():
+    """The installer proof must run where the gate is enforced."""
+    pattern = re.compile(
+        r"^\s*run:\s*python3 -I tests/install\.test\.py\b", re.MULTILINE)
+    for name in ("build.yml", "ci.yml"):
+        text = (root / ".github" / "workflows" / name).read_text(
+            encoding="utf-8")
+        assert pattern.search(text), f"{name} must run tests/install.test.py"
+    cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+    assert "add_test(NAME install" in cmake, (
+        "CMakeLists.txt must register the install test")
+
+
 def main():
     test_readme_and_script()
     os_name = platform.system()
     arch = platform.machine()
-    if (os_name, arch) not in HOSTS:
-        print(f"install: skipped execution cases on {os_name}/{arch} "
-              "(supported: Linux x86_64 and macOS arm64)")
-        return
-    asset, core = HOSTS[(os_name, arch)]
-    fixture = Path(tempfile.mkdtemp(prefix="geosatchel-install-"))
-    try:
-        release = build_release(fixture, asset, core)
-        test_installs_fixture(fixture, release, asset, core)
-        test_digest_mismatch(fixture, release, asset, core)
-        test_missing_checksum_line(fixture, release, asset)
-    finally:
-        shutil.rmtree(fixture, ignore_errors=True)
-    print("install: fixture install, digest mismatch and missing checksum "
-          "line passed")
+    if (os_name, arch) in HOSTS:
+        asset, core = HOSTS[(os_name, arch)]
+        fixture = Path(tempfile.mkdtemp(prefix="geosatchel-install-"))
+        try:
+            release = build_release(fixture, asset, core)
+            test_installs_fixture(fixture, release, asset, core)
+            test_digest_mismatch(fixture, release, asset, core)
+            test_missing_checksum_line(fixture, release, asset)
+        finally:
+            shutil.rmtree(fixture, ignore_errors=True)
+        message = ("install: fixture install, digest mismatch and missing "
+                   "checksum line passed")
+    else:
+        message = (f"install: skipped execution cases on {os_name}/{arch} "
+                   "(supported: Linux x86_64 and macOS arm64)")
+    test_invoked()
+    print(message)
 
 
 if __name__ == "__main__":
