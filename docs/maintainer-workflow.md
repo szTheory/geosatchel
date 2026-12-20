@@ -211,3 +211,10 @@ merge a pull request with `GITHUB_TOKEN` and confirm no downstream workflow run
 starts, then merge with the token minted from the App and confirm the downstream
 run starts. Delete the scratch branch and workflow afterwards. The owner gate
 records the observed result below it.
+
+Observed result: release PR #6, created by `GITHUB_TOKEN`, produced three
+`action_required` `ci-gate` runs with zero jobs (50575511610, 50575684620,
+50577576229), so no downstream check ran. After the App secrets were stored,
+run 50653810499 executed the full `ci-gate` on the PR head, and merging PR #6 at
+2026-12-20T17:44:09Z with the minted App token started the downstream
+`release-please` push run 50658493189 successfully.
