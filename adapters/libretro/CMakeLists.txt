@@ -50,16 +50,21 @@ if(BUILD_TESTING)
     gs_c_target(gs-libretro-audio-test)
     add_dependencies(gs-libretro-audio-test gs-fixtures)
     add_test(NAME libretro-audio COMMAND gs-libretro-audio-test "${diag_cart}")
-    set(runahead_save "${CMAKE_CURRENT_BINARY_DIR}/runahead-save")
-    file(MAKE_DIRECTORY "${runahead_save}")
-    add_executable(gs-libretro-runahead-test "${PROJECT_SOURCE_DIR}/tests/libretro-runahead.c")
-    target_include_directories(gs-libretro-runahead-test PRIVATE "${retro_include}"
-        "${PROJECT_SOURCE_DIR}/sdk/consumer")
-    target_link_libraries(gs-libretro-runahead-test PRIVATE geosatchel-libretro)
-    gs_c_target(gs-libretro-runahead-test)
-    add_dependencies(gs-libretro-runahead-test gs-fixtures)
-    add_test(NAME runahead COMMAND gs-libretro-runahead-test "${fixture_dir}" "${runahead_save}"
-        "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}")
+    # The run-ahead test drives the flash-persistence path, which is POSIX only
+    # (save.c is built only under UNIX). The Windows archive ships without
+    # cartridge flash persistence, so this verification target is POSIX only.
+    if(UNIX)
+        set(runahead_save "${CMAKE_CURRENT_BINARY_DIR}/runahead-save")
+        file(MAKE_DIRECTORY "${runahead_save}")
+        add_executable(gs-libretro-runahead-test "${PROJECT_SOURCE_DIR}/tests/libretro-runahead.c")
+        target_include_directories(gs-libretro-runahead-test PRIVATE "${retro_include}"
+            "${PROJECT_SOURCE_DIR}/sdk/consumer")
+        target_link_libraries(gs-libretro-runahead-test PRIVATE geosatchel-libretro)
+        gs_c_target(gs-libretro-runahead-test)
+        add_dependencies(gs-libretro-runahead-test gs-fixtures)
+        add_test(NAME runahead COMMAND gs-libretro-runahead-test "${fixture_dir}" "${runahead_save}"
+            "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}")
+    endif()
     add_executable(gs-libretro-info-test "${PROJECT_SOURCE_DIR}/tests/libretro-info.c")
     target_include_directories(gs-libretro-info-test PRIVATE "${retro_include}"
         "${PROJECT_SOURCE_DIR}/include")
