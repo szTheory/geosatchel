@@ -120,6 +120,9 @@ if(BUILD_TESTING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-glibc.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-windows-crt.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-macos-arch.py")
+    add_test(NAME package-workflow COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/package-workflow.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME ci-gate COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci-gate.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}")
