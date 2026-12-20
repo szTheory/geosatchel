@@ -1,24 +1,10 @@
 name: Package rehearsal
 
-# Runs the release packaging when its inputs change. Not a required check.
+# Called by ci.yml on every pull request. The package rehearsal is a
+# constituent of the required ci-gate check, never a required check itself, so
+# it carries no path filter: the release pull request must always package.
 on:
-  pull_request:
-    paths:
-      - .github/workflows/package.yml
-      - .github/workflows/release.yml
-      - tools/package-preview.sh
-      - tools/**
-      - docs/authored-preview.md
-      - CMakeLists.txt
-      - version.txt
-      - .release-please-config.json
-      - .release-please-manifest.json
-      - adapters/libretro/**
-      - src/**
-      - include/**
-      - sdk/**
-      - tests/**
-      - LICENSE
+  workflow_call:
 
 permissions:
   contents: read

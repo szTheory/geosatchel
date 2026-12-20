@@ -1,0 +1,200 @@
+"""Pin the one-entry-point CI gate: triggers, caller jobs, needs and pinning."""
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1]).resolve()
+workflows = root / ".github" / "workflows"
+
+# The caller job ID in ci.yml and the local reusable workflow it must use.
+CALLERS = {
+    "diagnostic": "build.yml",
+    "private-paths": "public-history.yml",
+    "package": "package.yml",
+}
+CALLER_IDS = list(CALLERS)
+
+
+def indentation(line):
+    return len(line) - len(line.lstrip())
+
+
+def load(name):
+    """Significant lines of a workflow file; blank and comment lines dropped."""
+    path = workflows / name
+    assert path.is_file(), f"missing {path}"
+    return [line for line in path.read_text().splitlines()
+            if line.strip() and not line.lstrip().startswith("#")]
+
+
+def top_level_block(lines, key):
+    """Children of a top-level `key:` mapping, or None when the key is absent."""
+    for index, line in enumerate(lines):
+        if indentation(line) != 0:
+            continue
+        stripped = line.strip()
+        if stripped == f"{key}:":
+            block = []
+            for child in lines[index + 1:]:
+                if indentation(child) == 0:
+                    break
+                block.append(child)
+            return block
+        if stripped.startswith(f"{key}:"):
+            return []
+    return None
+
+
+def trigger_keys(lines):
+    """The top-level trigger keys under `on:`."""
+    block = top_level_block(lines, "on")
+    assert block is not None, "workflow has no top-level on: mapping"
+    keys = []
+    for line in block:
+        if indentation(line) == 2 and not line.strip().startswith("-"):
+            match = re.match(r"([A-Za-z0-9_.-]+):", line.strip())
+            if match:
+                keys.append(match.group(1))
+    return keys
+
+
+def jobs(lines):
+    """Map of job ID to its block lines under the top-level `jobs:` key."""
+    block = top_level_block(lines, "jobs")
+    assert block is not None, "workflow has no top-level jobs: mapping"
+    found = {}
+    current = None
+    for line in block:
+        if indentation(line) == 2 and not line.strip().startswith("-"):
+            match = re.match(r"([A-Za-z0-9_.-]+):\s*$", line.strip())
+            if match:
+                current = match.group(1)
+                found[current] = []
+                continue
+        if current is not None:
+            found[current].append(line)
+    return found
+
+
+def field(job_lines, name):
+    """The value of a job-level `name:` key (indented four spaces)."""
+    prefix = "    " + name + ":"
+    for line in job_lines:
+        if line.startswith(prefix):
+            return line[len(prefix):].strip()
+    return None
+
+
+def needs_list(job_lines):
+    """The job IDs in a job-level `needs:`, inline or block form."""
+    value = field(job_lines, "needs")
+    if value is None:
+        return None
+    if value.startswith("["):
+        return [item.strip() for item in value.strip("[]").split(",") if item.strip()]
+    items = []
+    started = False
+    for line in job_lines:
+        if line.strip() == "needs:":
+            started = True
+            continue
+        if not started:
+            continue
+        if indentation(line) == 6 and line.strip().startswith("- "):
+            items.append(line.strip()[2:].strip())
+        else:
+            break
+    return items
+
+
+def test_one_entry_point():
+    triggers = trigger_keys(load("ci.yml"))
+    assert triggers == ["pull_request"], (
+        f"ci.yml triggers = {triggers}, expected exactly ['pull_request']")
+    text = (workflows / "ci.yml").read_text()
+    assert not re.search(r"^\s+paths:", text, re.MULTILINE), (
+        "ci.yml must not path-filter the pull request")
+
+
+def test_called_triggers():
+    for name in ("build.yml", "public-history.yml"):
+        triggers = trigger_keys(load(name))
+        assert "push" in triggers, f"{name} must keep its push trigger"
+        assert "workflow_call" in triggers, f"{name} must declare workflow_call"
+        assert "pull_request" not in triggers, f"{name} must not declare pull_request"
+    triggers = trigger_keys(load("package.yml"))
+    assert triggers == ["workflow_call"], (
+        f"package.yml triggers = {triggers}, expected exactly ['workflow_call']")
+
+
+def test_callers():
+    ci_jobs = jobs(load("ci.yml"))
+    for job_id, workflow in CALLERS.items():
+        assert job_id in ci_jobs, f"ci.yml is missing the {job_id} caller job"
+        uses = field(ci_jobs[job_id], "uses")
+        assert uses == f"./.github/workflows/{workflow}", (
+            f"{job_id} uses {uses!r}, expected ./.github/workflows/{workflow}")
+        assert "workflow_call" in trigger_keys(load(workflow)), (
+            f"{workflow} must declare workflow_call")
+
+
+def test_gate():
+    ci_jobs = jobs(load("ci.yml"))
+    assert "ci-gate" in ci_jobs, "ci.yml is missing the ci-gate job"
+    gate = ci_jobs["ci-gate"]
+    declared = needs_list(gate)
+    assert declared == CALLER_IDS, (
+        f"ci-gate needs = {declared}, expected {CALLER_IDS}")
+    for target in declared:
+        assert target in ci_jobs, f"ci-gate needs undeclared job {target}"
+    assert field(gate, "if") == "always()", (
+        f"ci-gate if = {field(gate, 'if')!r}, expected always()")
+    body = "\n".join(gate)
+    for expression in ("needs.diagnostic.result",
+                       "needs['private-paths'].result",
+                       "needs.package.result"):
+        assert expression in body, f"ci-gate is missing the {expression} expression"
+    assert body.count("= success") == 3, (
+        f"ci-gate has {body.count('= success')} success comparisons, expected 3")
+
+
+def test_timeouts():
+    ci_jobs = jobs(load("ci.yml"))
+    for job_id, block in ci_jobs.items():
+        if field(block, "uses") is not None:
+            continue
+        assert field(block, "timeout-minutes") is not None, (
+            f"ci.yml job {job_id} has no timeout-minutes")
+    for name in ("build.yml", "public-history.yml", "package.yml"):
+        for job_id, block in jobs(load(name)).items():
+            assert field(block, "timeout-minutes") is not None, (
+                f"{name} job {job_id} has no timeout-minutes")
+
+
+def test_pinned_actions():
+    for name in ("ci.yml", "build.yml", "public-history.yml", "package.yml"):
+        for line in load(name):
+            match = re.match(r"\s*(?:-\s+)?uses:\s*(\S+)(.*)$", line)
+            if not match:
+                continue
+            reference, rest = match.groups()
+            if reference.startswith("./"):
+                continue
+            assert re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", reference), (
+                f"{name}: uses {reference!r} is not pinned to a 40-hex SHA")
+            assert re.fullmatch(r"\s+#\s+v\S+", rest), (
+                f"{name}: uses {reference!r} has no '# vX.Y.Z' comment")
+
+
+def main():
+    test_one_entry_point()
+    test_called_triggers()
+    test_callers()
+    test_gate()
+    test_timeouts()
+    test_pinned_actions()
+    print("ci-gate: one pull-request entry point with three reusable constituents")
+
+
+if __name__ == "__main__":
+    main()

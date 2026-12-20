@@ -1,0 +1,43 @@
+name: CI gate
+
+# The one pull-request entry point. It calls the diagnostic, public-history and
+# package suites as reusable workflows and aggregates them in `ci-gate`, the
+# only check branch protection requires. The called workflows keep their push,
+# tag, schedule and dispatch triggers and no longer declare `pull_request`, so a
+# pull request produces exactly one workflow run.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    uses: ./.github/workflows/build.yml
+  private-paths:
+    uses: ./.github/workflows/public-history.yml
+  package:
+    uses: ./.github/workflows/package.yml
+  ci-gate:
+    needs: [diagnostic, private-paths, package]
+    if: always()
+    runs-on: ubuntu-latest
+    # No recorded run of this job exists yet, so the basis is the floor:
+    # max(5, ceil(0 * 1.5 / 60)) = 5. A measured budget replaces it once a run
+    # exists.
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Require every constituent to succeed
+        env:
+          DIAGNOSTIC: ${{ needs.diagnostic.result }}
+          PRIVATE_PATHS: ${{ needs['private-paths'].result }}
+          PACKAGE: ${{ needs.package.result }}
+        run: |
+          test "$DIAGNOSTIC" = success
+          test "$PRIVATE_PATHS" = success
+          test "$PACKAGE" = success
+      - name: Check the required-check structure
+        run: python3 -I tests/ci-gate.test.py "$GITHUB_WORKSPACE"

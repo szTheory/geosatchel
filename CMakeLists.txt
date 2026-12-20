@@ -93,6 +93,9 @@ if(BUILD_TESTING)
     add_test(NAME line-ratio COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/line-ratio.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/line-ratio.py")
+    add_test(NAME ci-gate COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci-gate.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME release-config COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-config.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/version.txt"
