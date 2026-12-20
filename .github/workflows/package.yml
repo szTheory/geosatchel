@@ -129,6 +129,15 @@ jobs:
         if: failure()
         shell: pwsh
         run: |
+          $a = [IO.File]::ReadAllBytes("build/package/geosatchel-libretro-windows-x86_64.tar.gz")
+          $b = [IO.File]::ReadAllBytes("$env:RUNNER_TEMP/repeat/geosatchel-libretro-windows-x86_64.tar.gz")
+          Write-Host "archive lengths: $($a.Length) $($b.Length)"
+          for ($i = 0; $i -lt [Math]::Min($a.Length, $b.Length); $i++) {
+            if ($a[$i] -ne $b[$i]) {
+              Write-Host "first archive diff at byte $i : $($a[$i]) vs $($b[$i])"
+              break
+            }
+          }
           Write-Host "first members:"
           tar -tzf build/package/geosatchel-libretro-windows-x86_64.tar.gz
           Write-Host "second members:"
