@@ -308,6 +308,15 @@ and keep a 5-minute floor. Each new job starts at a documented floor and is
 replaced by the measured budget after the first run, with the run URL cited
 beside the value.
 
+Measured in
+[run 50674579808](https://github.com/szTheory/geosatchel/actions/runs/50674579808):
+`assemble` 21 s, `publish` 8 s, `verify` 13 s to the record step, and the
+reusable `release-please` job 12 s. Every one keeps the 5-minute floor, so each
+job declares `timeout-minutes: 5` and its comment carries the seconds, the
+arithmetic and that run URL. The `verify` figure stops at the record step
+because that run failed there, so the steps after it are unmeasured; the comment
+says so rather than inventing a number.
+
 ### First release evidence
 
 The first published release records the tag, the release URL, the run URL,
