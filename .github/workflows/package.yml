@@ -114,9 +114,15 @@ jobs:
       - name: Compare the two digest files
         shell: pwsh
         run: |
-          $first = [IO.File]::ReadAllBytes("build/package/SHA256SUMS")
-          $second = [IO.File]::ReadAllBytes("$env:RUNNER_TEMP/repeat/SHA256SUMS")
-          if ($first.Length -ne $second.Length -or (Compare-Object $first $second)) {
+          $firstPath = "build/package/SHA256SUMS"
+          $secondPath = "$env:RUNNER_TEMP/repeat/SHA256SUMS"
+          $first = (Get-FileHash $firstPath -Algorithm SHA256).Hash
+          $second = (Get-FileHash $secondPath -Algorithm SHA256).Hash
+          if ($first -ne $second) {
+            Write-Host "first ($firstPath):"
+            Get-Content $firstPath
+            Write-Host "second ($secondPath):"
+            Get-Content $secondPath
             throw "the two SHA256SUMS files differ"
           }
       - name: Verify the archive
