@@ -36,8 +36,8 @@ jobs:
           PRIVATE_PATHS: ${{ needs['private-paths'].result }}
           PACKAGE: ${{ needs.package.result }}
         run: |
-          test "$DIAGNOSTIC" = success
-          test "$PRIVATE_PATHS" = success
-          test "$PACKAGE" = success
+          test "$DIAGNOSTIC" = success \
+            && test "$PRIVATE_PATHS" = success \
+            && test "$PACKAGE" = success
       - name: Check the required-check structure
         run: python3 -I tests/ci-gate.test.py "$GITHUB_WORKSPACE"
