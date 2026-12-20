@@ -47,6 +47,11 @@ Three-part `vX.Y.Z` tags are releases. The existing two-part tags `v0.2`,
 must not be re-created as three-part tags. A two-part tag names a milestone
 boundary; only a three-part tag starts a release.
 
+The current `Release` workflow trigger is preview-only: only
+`v0.1.0-preview.*` tags start a run, and that run creates a draft prerelease.
+The three-part `vX.Y.Z` release train is the Phase 40 deliverable, so a
+`vX.Y.Z` tag will not trigger `Release` until Phase 40 lands.
+
 The release-please baseline is `bootstrap-sha`, the commit that introduced the
 manifest. The first automated release is forced with a `Release-As: 0.20.0`
 footer on a commit after that baseline. Do not use `last-release-sha`: it is
