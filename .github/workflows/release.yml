@@ -3,7 +3,7 @@ name: Release
 # Publishes a draft prerelease only after Linux, macOS and Windows have passed.
 on:
   push:
-    tags: ['v0.1.0-preview.*'] # matches the archive name in tools/package-preview.sh
+    tags: ['v0.1.0-preview.*'] # any preview tag starts this draft-release run
 
 permissions:
   contents: read
@@ -22,7 +22,7 @@ jobs:
     #   Verify the extracted archive (package run) 0 s
     #   Load the packaged core (package run) 1 s
     # max(5, ceil(831 * 1.5 / 60)) = 21.
-    # The two release-only steps, git merge-base --is-ancestor and
+    # The two release-only steps, tools/release-preflight.sh and
     # upload-artifact, have no measured counterpart; they are excluded from the
     # sum and the 1.5x margin plus the 5-minute floor absorb them.
     # Runs: https://github.com/szTheory/geosatchel/actions/runs/50537685682
@@ -34,7 +34,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - run: tools/release-preflight.sh "$GITHUB_SHA"
       - run: tools/check-public-tree.sh --history HEAD
       - run: tools/check.sh
       - run: tools/check-sanitizers.sh

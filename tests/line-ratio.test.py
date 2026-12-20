@@ -40,6 +40,7 @@ def test_category(tool):
         "tools/sweep.py": "verification",
         "tools/line-ratio.py": "verification",
         "tools/ci-budgets.py": "verification",
+        "tools/release-preflight.sh": "verification",
         ".github/workflows/build.yml": "verification",
         ".githooks/pre-commit": "verification",
         "src/a.c": "source",

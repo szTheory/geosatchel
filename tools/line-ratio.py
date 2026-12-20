@@ -15,7 +15,8 @@ The category map is applied in this order; the first match wins:
 
 verification: `tests/`, `.github/workflows/`, `.githooks/`, `tools/check*`,
   `tools/test-public-tree.sh`, `tools/libretro-probe.c`, `tools/package-check.c`,
-  `tools/sweep.py`, `tools/line-ratio.py`, `tools/ci-budgets.py`
+  `tools/sweep.py`, `tools/line-ratio.py`, `tools/ci-budgets.py`,
+  `tools/release-preflight.sh`
 source: `src/`, `include/`, `adapters/`, `sdk/`, remaining `tools/*.c`,
   `tools/package-preview.sh`, `CMakeLists.txt`, any `*/CMakeLists.txt`
 docs: `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `LICENSE`, any `*/README.md`
@@ -39,6 +40,7 @@ VERIFICATION_PREFIXES = ("tests/", ".github/workflows/", ".githooks/")
 VERIFICATION_TOOLS = frozenset({
     "tools/test-public-tree.sh", "tools/libretro-probe.c", "tools/package-check.c",
     "tools/sweep.py", "tools/line-ratio.py", "tools/ci-budgets.py",
+    "tools/release-preflight.sh",
 })
 SOURCE_PREFIXES = ("src/", "include/", "adapters/", "sdk/")
 DOC_FILES = frozenset({"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE"})
