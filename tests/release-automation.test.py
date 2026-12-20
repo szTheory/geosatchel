@@ -7,6 +7,7 @@ root = Path(sys.argv[1]).resolve()
 workflows = root / ".github" / "workflows"
 
 WORKFLOW = "release-pr-automation.yml"
+RELEASE_PLEASE = "release-please.yml"
 
 
 def indentation(line):
@@ -228,6 +229,41 @@ def test_pinned_actions():
             f"{WORKFLOW}: uses {reference!r} has no '# vX.Y.Z' comment")
 
 
+def test_release_please_token():
+    """release-please must use only the per-run minted App installation token."""
+    text = (workflows / RELEASE_PLEASE).read_text()
+    required = [
+        "Require the GitHub App credentials",
+        'test -n "$RELEASE_PLEASE_APP_ID"',
+        'test -n "$RELEASE_PLEASE_APP_PRIVATE_KEY"',
+        "actions/create-github-app-token@"
+        "acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0",
+        "app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}",
+        "private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}",
+        "id: app-token",
+        "token: ${{ steps.app-token.outputs.token }}",
+    ]
+    for phrase in required:
+        assert phrase in text, f"{RELEASE_PLEASE} is missing {phrase!r}"
+    assert "RELEASE_PLEASE_TOKEN" not in text, (
+        "release-please must mint the App token per run, not use a stored token")
+    assert "github.token" not in text, (
+        "release-please must not fall back to the workflow token")
+    assert "contents: read" in text, (
+        "the release-please workflow token must stay read-only")
+    for forbidden in ("contents: write", "pull-requests: write", "issues: write"):
+        assert forbidden not in text, (
+            f"the release-please workflow token must stay read-only; "
+            f"found {forbidden!r}")
+    assert re.search(r"^\s*timeout-minutes:\s*\d+\s*$", text, re.MULTILINE), (
+        "the release-please job must keep its timeout-minutes")
+    assert re.search(
+        r"uses:\s*googleapis/release-please-action@[0-9a-f]{40}\s+#\s+v\S+",
+        text), (
+        "release-please-action must stay pinned to a 40-hex SHA with a "
+        "'# vX.Y.Z' comment")
+
+
 def test_invoked():
     """The structural test must run before the build and where the gate is enforced."""
     pattern = re.compile(
@@ -246,6 +282,7 @@ def main():
     test_gate_step()
     test_merge_step()
     test_pinned_actions()
+    test_release_please_token()
     test_invoked()
     print("release-automation: release pull requests merge only on the "
           "exact head SHA's green ci-gate")
