@@ -341,6 +341,13 @@ def test_verify():
     for phrase in ("/Users/", ".local/"):
         assert phrase in record, (
             f"the record's private-path guard is missing {phrase!r}")
+    guard = re.search(r"grep -Eq '([^']+)' \"docs/releases/\$TAG\.md\"", record)
+    assert guard, "the record's private-path guard pattern is not extractable"
+    pattern = guard.group(1)
+    assert not re.search(pattern, "https://example.com/geosatchel"), (
+        "the private-path guard must not treat a URL as a Windows path")
+    assert re.search(pattern, "C:\\Users\\alice\\geosatchel"), (
+        "the private-path guard must still catch a Windows drive path")
 
 
 def test_readme_line():
