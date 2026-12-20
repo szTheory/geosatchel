@@ -152,10 +152,19 @@ def test_called_triggers():
         triggers = trigger_keys(load(name))
         assert "push" in triggers, f"{name} must keep its push trigger"
         assert "workflow_call" in triggers, f"{name} must declare workflow_call"
-        assert "pull_request" not in triggers, f"{name} must not declare pull_request"
+        for forbidden in ("pull_request", "pull_request_target"):
+            assert forbidden not in triggers, f"{name} must not declare {forbidden}"
     triggers = trigger_keys(load("package.yml"))
     assert triggers == ["workflow_call"], (
         f"package.yml triggers = {triggers}, expected exactly ['workflow_call']")
+
+
+def test_no_privileged_pr_trigger():
+    """pull_request_target is a second, write-scoped pull-request entry point."""
+    for name in ("ci.yml", "build.yml", "public-history.yml", "package.yml"):
+        triggers = trigger_keys(load(name))
+        assert "pull_request_target" not in triggers, (
+            f"{name} must not declare pull_request_target")
 
 
 def test_callers():
@@ -279,6 +288,7 @@ def test_docs(path):
 def main():
     test_one_entry_point()
     test_called_triggers()
+    test_no_privileged_pr_trigger()
     test_callers()
     test_gate()
     test_failure_semantics()
