@@ -111,6 +111,15 @@ if(BUILD_TESTING)
     add_test(NAME line-ratio COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/line-ratio.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/line-ratio.py")
+    add_test(NAME package-tests COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/package.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/package.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/docs/package-readme.md.in")
+    add_test(NAME platform-checks COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/platform-checks.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-glibc.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-windows-crt.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-macos-arch.py")
     add_test(NAME ci-gate COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci-gate.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -201,4 +210,23 @@ endif()
 if(BUILD_TESTING AND GS_PACKAGE_TESTS AND GS_BUILD_LIBRETRO)
     add_test(NAME package-allowlist COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/package.py" verify --out "${GS_PACKAGE_OUT}")
+    # The platform constraint checks run on the real packaged core, so they are
+    # gated with the packaging build: the ordinary diagnostic job links against
+    # a newer host glibc and would fail the Linux floor.
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        add_test(NAME package-linux-glibc COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-glibc.py"
+            --core "$<TARGET_FILE:geosatchel-libretro>"
+            --max "${GS_GLIBC_MAX}")
+    elseif(APPLE)
+        add_test(NAME package-macos-arch COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-macos-arch.py"
+            --core "$<TARGET_FILE:geosatchel-libretro>"
+            --expect arm64)
+    elseif(WIN32)
+        add_test(NAME package-windows-crt COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/check-windows-crt.py"
+            --core "$<TARGET_FILE:geosatchel-libretro>"
+            --linker "${CMAKE_LINKER}")
+    endif()
 endif()

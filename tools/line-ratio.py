@@ -18,7 +18,8 @@ verification: `tests/`, `.github/workflows/`, `.githooks/`, `tools/check*`,
   `tools/sweep.py`, `tools/line-ratio.py`, `tools/ci-budgets.py`,
   `tools/release-preflight.sh`
 source: `src/`, `include/`, `adapters/`, `sdk/`, remaining `tools/*.c`,
-  `tools/package-preview.sh`, `CMakeLists.txt`, any `*/CMakeLists.txt`
+  `tools/package-preview.sh`, `tools/package.py`, `CMakeLists.txt`, any
+  `*/CMakeLists.txt`
 docs: `docs/`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `LICENSE`, any `*/README.md`
 other: everything else
 
@@ -43,6 +44,7 @@ VERIFICATION_TOOLS = frozenset({
     "tools/release-preflight.sh",
 })
 SOURCE_PREFIXES = ("src/", "include/", "adapters/", "sdk/")
+SOURCE_TOOLS = frozenset({"tools/package-preview.sh", "tools/package.py"})
 DOC_FILES = frozenset({"README.md", "AGENTS.md", "CLAUDE.md", "LICENSE"})
 
 
@@ -56,7 +58,7 @@ def category(path):
         return "source"
     if path.startswith("tools/") and path.endswith(".c"):
         return "source"
-    if path == "tools/package-preview.sh":
+    if path in SOURCE_TOOLS:
         return "source"
     if path == "CMakeLists.txt" or path.endswith("/CMakeLists.txt"):
         return "source"
