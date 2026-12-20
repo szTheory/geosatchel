@@ -169,6 +169,74 @@ def test_preview_path():
         "tools/package-preview.sh must remain in the tree")
 
 
+def cmake_glibc_default(root):
+    """The configured GS_GLIBC_MAX default, read from its CMake definition."""
+    text = (root / "CMakeLists.txt").read_text()
+    match = re.search(r'set\(GS_GLIBC_MAX "([0-9]+(?:\.[0-9]+)+)"', text)
+    assert match is not None, (
+        'CMakeLists.txt has no set(GS_GLIBC_MAX "<version>") line')
+    return match.group(1)
+
+
+def test_docs(root):
+    """The maintainer doc records the packaging contract and platform limits."""
+    path = root / "docs" / "maintainer-workflow.md"
+    assert path.is_file(), f"missing {path}"
+    text = path.read_text()
+    required = [
+        "tools/package.py",
+        "gs-package",
+        "geosatchel-libretro-linux-x86_64.tar.gz",
+        "geosatchel-libretro-macos-arm64.tar.gz",
+        "geosatchel-libretro-windows-x86_64.tar.gz",
+        "GS_GLIBC_MAX",
+        "arm64",
+        "static C runtime",
+        "cartridge flash persistence",
+        "install.sh",
+        "release mode",
+        "tools/package-preview.sh",
+    ]
+    for phrase in required:
+        assert phrase in text, (
+            f"docs/maintainer-workflow.md is missing {phrase!r}")
+    baseline = cmake_glibc_default(root)
+    assert baseline in text, (
+        "docs/maintainer-workflow.md does not record the configured "
+        f"GS_GLIBC_MAX {baseline!r}")
+    assert "exactly `ci-gate`" in text, (
+        "docs/maintainer-workflow.md lost the required-check phrase")
+    release_please = [line for line in text.splitlines()
+                      if "x-release-please-version" in line]
+    assert len(release_please) == 1, (
+        "docs/maintainer-workflow.md must keep exactly one "
+        f"x-release-please-version line, got {len(release_please)}")
+
+
+def test_release_notes(root):
+    """The release-notes source states the limits and stays version-free."""
+    path = root / "docs" / "release-notes.md"
+    assert path.is_file(), f"missing {path}"
+    text = path.read_text()
+    required = [
+        "arm64",
+        "static C runtime",
+        "cartridge flash persistence",
+        "Ubuntu 22.04",
+    ]
+    for phrase in required:
+        assert phrase in text, (
+            f"docs/release-notes.md is missing {phrase!r}")
+    baseline = cmake_glibc_default(root)
+    assert baseline in text, (
+        "docs/release-notes.md does not state the configured glibc floor "
+        f"{baseline!r}")
+    assert "@" not in text, (
+        "docs/release-notes.md still carries an @ placeholder")
+    assert not re.search(r"\bv\d+\.\d+\.\d+", text), (
+        "docs/release-notes.md carries a project-version tag literal")
+
+
 def main():
     test_triggers()
     test_permissions()
@@ -179,8 +247,11 @@ def main():
     test_determinism_comparison()
     test_pinned_actions()
     test_preview_path()
+    test_docs(root)
+    test_release_notes(root)
     print("package-workflow: three native packaging jobs with determinism, "
-          "verification and upload")
+          "verification and upload, the packaging contract and the "
+          "release-notes limits")
 
 
 if __name__ == "__main__":

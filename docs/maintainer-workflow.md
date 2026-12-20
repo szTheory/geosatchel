@@ -65,6 +65,78 @@ draft by hand.
 The current version is 0.19.0 <!-- x-release-please-version -->, read from
 `version.txt`.
 
+## Packaging
+
+`tools/package.py` is the only packager. It uses the Python standard library
+only and writes one deterministic, version-free archive per platform:
+`geosatchel-libretro-linux-x86_64.tar.gz`,
+`geosatchel-libretro-macos-arm64.tar.gz` and
+`geosatchel-libretro-windows-x86_64.tar.gz`. `install.sh` and `SHA256SUMS` are
+the other two release assets, so a release directory holds exactly the three
+archives, `install.sh` and `SHA256SUMS`.
+
+Build the libretro core and package the host platform with the `gs-package`
+target:
+
+    cmake -S . -B build -DGS_BUILD_LIBRETRO=ON -DGS_PACKAGE_TESTS=ON
+    cmake --build build --parallel
+    cmake --build build --target gs-package
+
+`GS_PACKAGE_PLATFORM` overrides the resolved platform id, and `GS_PACKAGE_OUT`
+overrides the output directory (default `build/package`). Verify a package
+directory in package mode and a complete release directory in release mode:
+
+    python3 -I tools/package.py verify --out build/package
+    python3 -I tools/package.py verify --out dist --assets release
+
+Every archive is written with sorted member names, `mtime` 0, uid/gid 0, empty
+owner names, fixed modes and a gzip header with no timestamp. Packaging the same
+commit twice must produce byte-identical archives and an identical outer
+`SHA256SUMS`; the `Package` workflow builds each archive twice and compares the
+two digest files before uploading. Each archive carries an inner `SHA256SUMS`
+for its members, and the output directory carries the outer `SHA256SUMS` for the
+archives.
+
+`tools/package.py verify` enforces the asset allowlist: a missing, extra,
+renamed or zero-byte asset fails with a diagnostic, and every inner and outer
+digest is recomputed. Release mode requires exactly the three archives,
+`install.sh` and `SHA256SUMS`; package mode accepts one or more of the known
+archives plus `SHA256SUMS`. Phase 38 verifies the per-platform package output in
+package mode; Phase 40 and Phase 41 switch to release mode when `install.sh`
+lands. `GS_ALLOW_DIRTY_SOURCE=1` is a development escape that packages a dirty
+work tree; a release-mode archive that carries `dirty=true` in `SOURCE.txt` is
+refused.
+
+### Platform baseline
+
+Linux is built inside an `ubuntu:22.04` container. `GS_GLIBC_MAX` sets the
+maximum allowed `GLIBC_` symbol version (2.35 by default), and
+`package-linux-glibc` fails when `objdump -T` finds a newer symbol. macOS is
+built arm64 only, and the Windows archive uses the static C runtime with no
+`VCRUNTIME` or `api-ms-win-crt-*` import. Windows cartridge flash persistence
+is unavailable until `save.c` is ported. The archive README and
+`docs/release-notes.md` state the same limits for consumers.
+
+| Platform | Constraint | Proving check | Evidence |
+|----------|------------|---------------|----------|
+| Linux x86_64 | glibc symbols at or below `GS_GLIBC_MAX` (2.35 by default) | `package-linux-glibc` runs `tools/check-glibc.py` against the packaged core | Ubuntu 22.04 container build; owner reading pending in Task 3 |
+| macOS arm64 | arm64 only, with no Intel or universal build | `package-macos-arch` runs `tools/check-macos-arch.py` against the packaged core | `CMAKE_OSX_ARCHITECTURES=arm64` in the `Package` workflow |
+| Windows x86_64 | static C runtime, with no `VCRUNTIME` or `api-ms-win-crt-*` import | `package-windows-crt` runs `tools/check-windows-crt.py` against the packaged core | `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` in the `Package` workflow |
+
+The Linux owner-confirmation cell records the observed SteamOS and Flatpak
+runtime versions and the date once the owner reads them on the Deck; do not
+invent a reading.
+
+### Packaging CI
+
+The reusable `Package` workflow (`package.yml`) runs the `linux`, `macos` and
+`windows` jobs on native runners, each with a documented 5-minute timeout. Every
+job packages twice, compares the two `SHA256SUMS` files, runs its platform
+constraint check and uploads the archive with `if-no-files-found: error`.
+`release.yml` keeps the `v0.1.0-preview.*` tag path and
+`tools/package-preview.sh` until Phase 40 wires the release train to the new
+assets.
+
 ## Release policy
 
 Three-part `vX.Y.Z` tags are releases. The existing two-part tags `v0.2`,
