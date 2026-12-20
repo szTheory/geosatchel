@@ -1,5 +1,20 @@
 cmake_minimum_required(VERSION 3.20)
-project(geosatchel VERSION 0.1.0 LANGUAGES C)
+
+# version.txt is the only authored version. Read and validate it before
+# project() so PROJECT_VERSION is always derived, never hand-edited.
+file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/version.txt" GS_VERSION_LINES)
+list(LENGTH GS_VERSION_LINES GS_VERSION_LINE_COUNT)
+if(NOT GS_VERSION_LINE_COUNT EQUAL 1)
+    message(FATAL_ERROR "version.txt must contain exactly one MAJOR.MINOR.PATCH line")
+endif()
+list(GET GS_VERSION_LINES 0 GS_VERSION)
+string(STRIP "${GS_VERSION}" GS_VERSION)
+if(NOT GS_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+    message(FATAL_ERROR "version.txt must be MAJOR.MINOR.PATCH, got '${GS_VERSION}'")
+endif()
+project(geosatchel VERSION "${GS_VERSION}" LANGUAGES C)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/version.txt")
 
 include(CTest)
 include(GNUInstallDirs)
@@ -14,7 +29,7 @@ function(gs_c_target target)
     endif()
 endfunction()
 
-add_library(geosatchel-objects OBJECT src/machine.c src/tlcs900h.c src/k2ge.c src/sound.c src/z80.c src/psg.c src/console.c src/flash.c src/state.c)
+add_library(geosatchel-objects OBJECT src/machine.c src/tlcs900h.c src/k2ge.c src/sound.c src/z80.c src/psg.c src/console.c src/flash.c src/state.c src/version.c)
 target_include_directories(geosatchel-objects PRIVATE include)
 set_target_properties(geosatchel-objects PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
 gs_c_target(geosatchel-objects)
@@ -23,6 +38,8 @@ target_include_directories(geosatchel PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_
 if(GS_TEST_VBLANK_MUTATION)
     target_compile_definitions(geosatchel-objects PRIVATE GS_VBLANK_TICK_OFFSET=1)
 endif()
+# Every consumer of the object library reports the same derived version.
+target_compile_definitions(geosatchel-objects PRIVATE GS_VERSION="${PROJECT_VERSION}")
 
 add_executable(geosatchel-diagnostic tools/diagnostic.c)
 target_include_directories(geosatchel-diagnostic PRIVATE sdk/consumer)
@@ -69,6 +86,11 @@ if(BUILD_TESTING)
     add_test(NAME line-ratio COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/line-ratio.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}/tools/line-ratio.py")
+    add_executable(gs-version-test tests/version.c)
+    target_include_directories(gs-version-test PRIVATE include)
+    target_link_libraries(gs-version-test PRIVATE geosatchel)
+    gs_c_target(gs-version-test)
+    add_test(NAME version COMMAND gs-version-test "${GS_VERSION}")
     add_test(NAME original-runner COMMAND geosatchel-diagnostic --original-firmware
         "${original_rom}" "${original_cart}")
     add_executable(gs-state-test tests/state.c)

@@ -108,5 +108,7 @@ gs_status gs_run_frame(gs_machine *machine, uint32_t buttons, gs_frame *frame);
 /* Returns the first CPU fault in the current session, if available. The
    program counter is in that CPU's address space. Reset clears the fault. */
 bool gs_get_guest_fault(const gs_machine *machine, gs_guest_fault *fault);
+/* The build's MAJOR.MINOR.PATCH version, derived from version.txt. */
+const char *gs_version(void);
 
 #endif
