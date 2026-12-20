@@ -119,13 +119,16 @@ is unavailable until `save.c` is ported. The archive README and
 
 | Platform | Constraint | Proving check | Evidence |
 |----------|------------|---------------|----------|
-| Linux x86_64 | glibc symbols at or below `GS_GLIBC_MAX` (2.35 by default) | `package-linux-glibc` runs `tools/check-glibc.py` against the packaged core | Ubuntu 22.04 container build; owner reading pending in Task 3 |
+| Linux x86_64 | glibc symbols at or below `GS_GLIBC_MAX` (2.35 by default) | `package-linux-glibc` runs `tools/check-glibc.py` against the packaged core | Ubuntu 22.04 container build; owner reading on 2026-12-20: SteamOS host glibc 2.43 and RetroArch Flatpak sandbox glibc 2.42, both at or above the 2.35 target |
 | macOS arm64 | arm64 only, with no Intel or universal build | `package-macos-arch` runs `tools/check-macos-arch.py` against the packaged core | `CMAKE_OSX_ARCHITECTURES=arm64` in the `Package` workflow |
 | Windows x86_64 | static C runtime, with no `VCRUNTIME` or `api-ms-win-crt-*` import | `package-windows-crt` runs `tools/check-windows-crt.py` against the packaged core | `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` in the `Package` workflow |
 
 The Linux owner-confirmation cell records the observed SteamOS and Flatpak
-runtime versions and the date once the owner reads them on the Deck; do not
-invent a reading.
+runtime versions and the date the owner read them on the Deck. The owner read
+glibc 2.43 on the SteamOS host and glibc 2.42 inside the RetroArch Flatpak
+sandbox on 2026-12-20. The lower reading, 2.42, is above the 2.35 target, so
+2.35 stays as headroom. Never raise `GS_GLIBC_MAX` above an observed floor; a
+lower reading forces a lower baseline and a rebuilt Linux archive.
 
 ### Packaging CI
 
