@@ -11,6 +11,8 @@ on:
       - docs/authored-preview.md
       - CMakeLists.txt
       - version.txt
+      - .release-please-config.json
+      - .release-please-manifest.json
       - adapters/libretro/**
       - src/**
       - include/**

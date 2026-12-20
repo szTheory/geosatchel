@@ -39,3 +39,40 @@ draft by hand.
 
 The current version is 0.19.0 <!-- x-release-please-version -->, read from
 `version.txt`.
+
+## Release policy
+
+Three-part `vX.Y.Z` tags are releases. The existing two-part tags `v0.2`,
+`v0.13`, `v0.14`, `v0.15` and `v0.19` are milestone markers, not releases, and
+must not be re-created as three-part tags. A two-part tag names a milestone
+boundary; only a three-part tag starts a release.
+
+The release-please baseline is `bootstrap-sha`, the commit that introduced the
+manifest. The first automated release is forced with a `Release-As: 0.20.0`
+footer on a commit after that baseline. Do not use `last-release-sha`: it is
+never ignored and would pin every future changelog to that point.
+
+Pushing to the public repository and creating the `v0.19` milestone tag are a
+maintainer gate: review the tree and the release PR before either leaves the
+machine. Run `tools/release-preflight.sh <sha>` before any release. It fetches
+`origin`, refuses a shallow checkout, refuses a SHA that is not a local commit
+or not contained in `origin/main`, and refuses a local `main` that is ahead of
+`origin/main`. It passes only for a pushed SHA contained in `origin/main`, and
+the `Release` workflow runs the same script with `$GITHUB_SHA`.
+
+`RELEASE_PLEASE_TOKEN` is the Phase 39 prerequisite: a GitHub App installation
+token with Contents, Pull requests and Issues write. Phase 36 falls back to
+`github.token`, which requires the repository setting "Allow GitHub Actions to
+create and approve pull requests". Enable it under Settings, Actions, General,
+Workflow permissions; without it the release PR is never created.
+
+Phase 36 sets `skip-github-release: true`, so merging a release PR creates no
+tag and no GitHub release; Phase 40 removes the guard when the release train is
+ready. The release PR may stay open until the milestone boundary: the cadence is
+milestone-gated, not per-merge, so several merged changes accumulate into one
+release.
+
+The `.info` reconciliation is deliberate: release-please bumps `version.txt`,
+`.release-please-manifest.json` and the annotated line above. A clean configure
+emits the same version into the generated `.info`, and `version-consistency`
+proves every copy agrees. Do not hand-edit the generated `.info`.
