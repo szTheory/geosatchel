@@ -50,6 +50,17 @@ def sha256_bytes(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def write_text_lf(path, text):
+    """Write staged text with LF endings on every platform.
+
+    Path.write_text translates newlines on Windows, which would make the same
+    commit produce different archive bytes and break the anchored SOURCE.txt
+    assertions in tests/package.test.py.
+    """
+    with path.open("w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+
+
 def sha256_file(path):
     digest = hashlib.sha256()
     with path.open("rb") as handle:
@@ -216,7 +227,7 @@ def write_checksums(directory, exclude):
         if not path.is_file():
             fail(f"staged entry is not a regular file: {path}")
         lines.append(f"{sha256_file(path)}  {path.name}")
-    (directory / exclude).write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_text_lf(directory / exclude, "\n".join(lines) + "\n")
 
 
 def write_outer_sums(out):
@@ -255,11 +266,11 @@ def command_package(args):
         for fixture in fixtures:
             shutil.copyfile(fixture, stage / fixture.name)
         shutil.copyfile(license_path, stage / "LICENSE")
-        (stage / "THIRD-PARTY-NOTICES").write_text(
-            render_third_party_notices(header), encoding="utf-8")
-        (stage / "README.md").write_text(
-            render_readme(template, version, platform, core_name,
-                          args.glibc_max), encoding="utf-8")
+        write_text_lf(stage / "THIRD-PARTY-NOTICES",
+                      render_third_party_notices(header))
+        write_text_lf(stage / "README.md",
+                      render_readme(template, version, platform, core_name,
+                                    args.glibc_max))
         source_lines = [
             f"version={version}",
             f"source_commit={commit}",
@@ -268,8 +279,8 @@ def command_package(args):
         ]
         if dirty:
             source_lines.append("dirty=true")
-        (stage / "SOURCE.txt").write_text(
-            "\n".join(source_lines) + "\n", encoding="utf-8")
+        write_text_lf(stage / "SOURCE.txt",
+                      "\n".join(source_lines) + "\n")
         write_checksums(stage, "SHA256SUMS")
         archive = write_archive(stage, stem)
 
