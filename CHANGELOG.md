@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.1](https://github.com/szTheory/geosatchel/compare/v0.20.0...v0.20.1) (2026-12-20)
+
+
+### Bug Fixes
+
+* **40:** stop the record guard from rejecting a URL as a Windows path ([#9](https://github.com/szTheory/geosatchel/issues/9)) ([e46ce76](https://github.com/szTheory/geosatchel/commit/e46ce76989c756024a9b2aa524d7c8989396c65e))
+
 ## [0.20.0](https://github.com/szTheory/geosatchel/compare/v0.20.0...v0.20.0) (2026-12-20)
 
 
