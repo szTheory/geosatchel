@@ -1,0 +1,32 @@
+name: release-please
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: release-please
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    # No recorded run yet: max(5, ceil(0 * 1.5 / 60)) = 5.
+    # Replace with a measured budget in Phase 40 (CI-04).
+    timeout-minutes: 5
+    steps:
+      - id: release
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
+        with:
+          # Phase 39 replaces this fallback with a GitHub App installation token.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: .release-please-config.json
+          manifest-file: .release-please-manifest.json
+          # Phase 36 safety guard: no tag or GitHub release can be created.
+          # Phase 40 removes this when the draft/publish train exists.
+          skip-github-release: true
