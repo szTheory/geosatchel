@@ -1,7 +1,9 @@
 """Prove every derived copy of the version agrees with the authored version.txt."""
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -42,6 +44,95 @@ def test_info_version(info_path, authored):
         f"{info_path}: display_version {got!r} != {authored!r} from version.txt")
 
 
+def test_docs_version(docs_path, authored):
+    lines = [line for line in docs_path.read_text().splitlines()
+             if "x-release-please-version" in line]
+    assert len(lines) == 1, (
+        f"{docs_path}: expected one x-release-please-version line, got {len(lines)}")
+    match = re.search(r"\d+\.\d+\.\d+", lines[0])
+    assert match is not None, (
+        f"{docs_path}: annotated line has no version: {lines[0]!r}")
+    got = match.group(0)
+    assert got == authored, (
+        f"{docs_path}: annotated version {got!r} != {authored!r} from version.txt")
+
+
+def test_packaging(script_path, authored):
+    script = script_path.read_text()
+    assert 'version=$(cat "$src/version.txt")' in script, (
+        f'{script_path}: missing version=$(cat "$src/version.txt")')
+    assert "version=%s" in script, f"{script_path}: missing version=%s"
+    hardcoded = re.findall(r"\b\d+\.\d+\.\d+\b", script)
+    assert hardcoded == [], (
+        f"{script_path}: hardcoded semantic version(s) {hardcoded!r}; "
+        "read version.txt instead")
+
+
+def check_raises(func, *args):
+    try:
+        func(*args)
+    except AssertionError:
+        return
+    raise AssertionError(
+        f"{func.__name__} did not reject the mutated copy: {args!r}")
+
+
+def copy_repo(repo_root, destination):
+    def ignore(directory, names):
+        return [name for name in names
+                if name in (".git", "build", ".planning", ".local")]
+
+    shutil.copytree(repo_root, destination, ignore=ignore)
+
+
+def test_mutations(authored, authored_path, info_path, docs_path, script_path,
+                   project_version):
+    with tempfile.TemporaryDirectory(
+            prefix="geosatchel-version-consistency-") as root:
+        repo = Path(root) / "repo"
+        copy_repo(authored_path.parent, repo)
+        temp_authored_path = repo / "version.txt"
+        temp_info_path = repo / "build/adapters/libretro/geosatchel_libretro.info"
+        temp_info_path.parent.mkdir(parents=True)
+        shutil.copyfile(info_path, temp_info_path)
+        temp_docs_path = repo / "docs/maintainer-workflow.md"
+        temp_script_path = repo / "tools/package-preview.sh"
+
+        # Change only the authored copy: the derived CMake and .info copies must reject it.
+        original_authored = temp_authored_path.read_text()
+        temp_authored_path.write_text("9.9.9\n")
+        mutated_authored = test_authored(temp_authored_path)
+        check_raises(test_cmake_version, project_version, mutated_authored)
+        check_raises(test_info_version, temp_info_path, mutated_authored)
+        temp_authored_path.write_text(original_authored)
+
+        # Change only the generated .info copy.
+        original_info = temp_info_path.read_text()
+        temp_info_path.write_text(re.sub(
+            r'^display_version = ".*"$', 'display_version = "9.9.9"',
+            original_info, count=1, flags=re.MULTILINE))
+        check_raises(test_info_version, temp_info_path, authored)
+        temp_info_path.write_text(original_info)
+
+        # Change only the docs annotated line.
+        original_docs = temp_docs_path.read_text()
+        mutated_lines = []
+        for line in original_docs.splitlines(keepends=True):
+            if "x-release-please-version" in line:
+                line = re.sub(r"\d+\.\d+\.\d+", "9.9.9", line, count=1)
+            mutated_lines.append(line)
+        temp_docs_path.write_text("".join(mutated_lines))
+        check_raises(test_docs_version, temp_docs_path, authored)
+        temp_docs_path.write_text(original_docs)
+
+        # Change only the packaging copy: a hardcoded version must be rejected.
+        original_script = temp_script_path.read_text()
+        temp_script_path.write_text(original_script.replace(
+            'version=$(cat "$src/version.txt")', "version=9.9.9", 1))
+        check_raises(test_packaging, temp_script_path, authored)
+        temp_script_path.write_text(original_script)
+
+
 def main():
     authored_path = Path(sys.argv[1]).resolve()
     info_path = Path(sys.argv[2]).resolve()
@@ -54,6 +145,11 @@ def main():
     test_cmake_version(project_version, authored)
     test_core_version(probe_path, authored)
     test_info_version(info_path, authored)
+    test_docs_version(docs_path, authored)
+    test_packaging(script_path, authored)
+    test_mutations(authored, authored_path, info_path, docs_path, script_path,
+                   project_version)
+    print(f"version-consistency: {authored}")
 
 
 if __name__ == "__main__":
