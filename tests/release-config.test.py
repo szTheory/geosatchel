@@ -65,20 +65,37 @@ def test_bootstrap(config):
             f"bootstrap-sha {sha} is not an ancestor of HEAD: {done.stderr.strip()}")
 
 
-def with_block(text):
+def action_with_block(text):
+    """Return the with: block of the release-please action step, or None.
+
+    Anchoring on the action's uses: line (and requiring the with: key at the
+    same indentation) keeps the assertion on that step even when unrelated
+    steps with their own with: blocks are added before it.
+    """
     lines = text.splitlines()
     for index, line in enumerate(lines):
-        if line.strip() != "with:":
+        if not re.search(
+                r"uses:\s*googleapis/release-please-action@[0-9a-f]{40}\b", line):
             continue
-        indent = len(line) - len(line.lstrip())
-        block = []
-        for following in lines[index + 1:]:
+        uses_indent = len(line) - len(line.lstrip())
+        for offset in range(index + 1, len(lines)):
+            following = lines[offset]
             if not following.strip():
                 continue
-            if len(following) - len(following.lstrip()) <= indent:
-                break
-            block.append(following)
-        return block
+            indent = len(following) - len(following.lstrip())
+            if indent < uses_indent or (
+                    indent == uses_indent and following.strip().startswith("- ")):
+                return None
+            if indent == uses_indent and following.strip() == "with:":
+                block = []
+                for child in lines[offset + 1:]:
+                    if not child.strip():
+                        continue
+                    if len(child) - len(child.lstrip()) <= indent:
+                        break
+                    block.append(child)
+                return block
+        return None
     return None
 
 
@@ -98,8 +115,9 @@ def test_workflow(text):
         "the workflow must pass the manifest explicitly")
     assert "skip-github-release: true" in text, (
         "Phase 36 must not be able to create a tag or release")
-    block = with_block(text)
-    assert block is not None, "the action step must have a with: block"
+    block = action_with_block(text)
+    assert block is not None, (
+        "the release-please action step is missing or has no with: block")
     assert not any(re.match(r"^\s*release-type:", line) for line in block), (
         "passing release-type to the action makes it ignore the config file")
 
