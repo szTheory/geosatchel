@@ -143,7 +143,7 @@ def test_one_entry_point():
     assert triggers == ["pull_request"], (
         f"ci.yml triggers = {triggers}, expected exactly ['pull_request']")
     text = (workflows / "ci.yml").read_text()
-    assert not re.search(r"^\s+paths:", text, re.MULTILINE), (
+    assert not re.search(r"^\s+(?:paths|paths-ignore):", text, re.MULTILINE), (
         "ci.yml must not path-filter the pull request")
 
 
