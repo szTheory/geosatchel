@@ -195,11 +195,15 @@ def test_jobs():
         "package must be the local reusable workflow call")
     assert field(package, "timeout-minutes") is None, (
         "a reusable-workflow call cannot carry a job timeout")
-    assert field(found["assemble"], "timeout-minutes") is not None, (
-        "the assemble job must declare timeout-minutes")
-    for job_id in ("publish", "verify"):
-        assert field(found[job_id], "timeout-minutes") is not None, (
+    for job_id in ("assemble", "publish", "verify"):
+        value = field(found[job_id], "timeout-minutes")
+        assert value is not None, (
             f"the {job_id} job must declare timeout-minutes")
+        assert value.isdigit() and int(value) >= 5, (
+            f"the {job_id} timeout {value!r} must be an integer of at least 5")
+    text = (workflows / WORKFLOW).read_text()
+    assert "https://github.com/szTheory/geosatchel/actions/runs/" in text, (
+        "each measured timeout must cite the run URL it came from")
 
 
 def test_release_please():
