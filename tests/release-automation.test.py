@@ -264,6 +264,35 @@ def test_release_please_token():
         "'# vX.Y.Z' comment")
 
 
+def test_docs(path):
+    """The maintainer docs must record the App prerequisite, policy and rehearsal."""
+    assert path.is_file(), f"missing {path}"
+    text = path.read_text()
+    required = [
+        "RELEASE_PLEASE_APP_ID",
+        "RELEASE_PLEASE_APP_PRIVATE_KEY",
+        "create-github-app-token",
+        "steps.app-token.outputs.token",
+        "Contents",
+        "Pull requests",
+        "Issues",
+        "release-please--",
+        "chore(main): release",
+        "--match-head-commit",
+        "GITHUB_TOKEN",
+        "no downstream",
+        "Release PR automation",
+        "GITHUB_TOKEN-only rehearsal",
+    ]
+    for phrase in required:
+        assert phrase in text, (
+            f"docs/maintainer-workflow.md is missing {phrase!r}")
+    for stale in ("RELEASE_PLEASE_TOKEN", "github.token"):
+        assert stale not in text, (
+            "docs/maintainer-workflow.md still documents the removed token "
+            f"path: {stale!r}")
+
+
 def test_invoked():
     """The structural test must run before the build and where the gate is enforced."""
     pattern = re.compile(
@@ -283,6 +312,7 @@ def main():
     test_merge_step()
     test_pinned_actions()
     test_release_please_token()
+    test_docs(root / "docs" / "maintainer-workflow.md")
     test_invoked()
     print("release-automation: release pull requests merge only on the "
           "exact head SHA's green ci-gate")
