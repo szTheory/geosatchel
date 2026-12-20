@@ -1,0 +1,163 @@
+name: Release PR automation
+
+# Merge a release-please pull request only on the exact head SHA's green
+# `CI gate` run. The job never checks out or executes pull-request code: every
+# step reads metadata or calls `gh`. The write-scoped credential is the GitHub
+# App installation token minted per run, and it appears only in the merge step.
+on:
+  workflow_run:
+    workflows: ["CI gate"]
+    types: [completed]
+  pull_request:
+    types: [labeled, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-pr-automation
+  cancel-in-progress: false
+
+jobs:
+  merge:
+    runs-on: ubuntu-latest
+    # No recorded run of this job exists yet, so the basis is the floor:
+    # max(5, ceil(0 * 1.5 / 60)) = 5. A measured budget replaces it once a run
+    # exists.
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
+    env:
+      # gh resolves the repository from GH_REPO because the job has no checkout;
+      # GITHUB_REPOSITORY alone is not enough for `gh pr` outside a git tree.
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Resolve the release pull request and skip a tagged release
+        id: candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT" = "pull_request" ]; then
+            case "$PR_HEAD_REF" in
+              release-please--*)
+                head_sha="$PR_HEAD_SHA"
+                pr="$PR_NUMBER"
+                ;;
+              *)
+                echo "::notice::head branch '$PR_HEAD_REF' is not a release pull request; ignoring"
+                exit 0
+                ;;
+            esac
+          else
+            head_sha="$RUN_HEAD_SHA"
+            pr=$(gh api "repos/$REPO/commits/$head_sha/pulls" \
+              --jq '.[] | select(.head.ref | startswith("release-please--")) | .number' \
+              | sed -n '1p')
+            if [ -z "$pr" ]; then
+              echo "::notice::no release pull request is open for $head_sha; ignoring"
+              exit 0
+            fi
+          fi
+
+          # Both trigger paths run the shared title and tag check, so a release
+          # PR whose tag already exists is skipped however it was re-armed.
+          title=$(gh pr view "$pr" --json title --jq .title)
+          version=$(printf '%s\n' "$title" \
+            | sed -n 's/^chore(main): release \([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)$/\1/p')
+          if [ -z "$version" ]; then
+            echo "::notice::pull request #$pr title '$title' is not a release title; ignoring"
+            exit 0
+          fi
+
+          # Only an HTTP 404 means the tag is absent; any other failure must not
+          # be read as absent.
+          response=$(gh api --include "repos/$REPO/git/ref/tags/v$version" 2>&1) || true
+          status=$(printf '%s\n' "$response" \
+            | sed -n '1s/^[^ ]* \([0-9][0-9][0-9]\).*/\1/p')
+          if [ -z "$status" ]; then
+            status=$(printf '%s\n' "$response" \
+              | sed -n 's/.*HTTP \([0-9][0-9][0-9]\).*/\1/p' | sed -n '1p')
+          fi
+          case "$status" in
+            200)
+              echo "::notice::tag v$version already exists; skipping release pull request #$pr"
+              exit 0
+              ;;
+            404)
+              ;;
+            *)
+              echo "tag lookup for v$version failed with status '${status:-unknown}'; refusing to guess" >&2
+              printf '%s\n' "$response" >&2
+              exit 1
+              ;;
+          esac
+
+          {
+            echo "head_sha=$head_sha"
+            echo "pr=$pr"
+            echo "version=$version"
+          } >> "$GITHUB_OUTPUT"
+      - name: Require the GitHub App credentials
+        if: steps.candidate.outputs.pr != ''
+        env:
+          RELEASE_PLEASE_APP_ID: ${{ secrets.RELEASE_PLEASE_APP_ID }}
+          RELEASE_PLEASE_APP_PRIVATE_KEY: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+        run: |
+          if [ -z "$RELEASE_PLEASE_APP_ID" ] || [ -z "$RELEASE_PLEASE_APP_PRIVATE_KEY" ]; then
+            echo "RELEASE_PLEASE_APP_ID and RELEASE_PLEASE_APP_PRIVATE_KEY must both be set; create and install the release GitHub App and store its App ID and private key as repository secrets." >&2
+            exit 1
+          fi
+      - name: Mint the GitHub App installation token
+        if: steps.candidate.outputs.pr != ''
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}
+      - name: Require ci-gate success on the exact head SHA
+        if: steps.candidate.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ steps.candidate.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+
+          result=$(gh api "repos/$REPO/commits/$HEAD_SHA/check-runs" \
+            --jq '.check_runs[] | select(.name == "ci-gate" and .app.slug == "github-actions") | "\(.status) \(.conclusion)"' \
+            | sed -n '1p')
+          if [ -z "$result" ]; then
+            echo "ci-gate is missing on $HEAD_SHA; refusing to merge" >&2
+            exit 1
+          fi
+          status=$(printf '%s\n' "$result" | awk '{print $1}')
+          conclusion=$(printf '%s\n' "$result" | awk '{print $2}')
+          if [ "$status" != "completed" ] || [ "$conclusion" != "success" ]; then
+            echo "ci-gate on $HEAD_SHA is status=$status conclusion=$conclusion; refusing to merge" >&2
+            exit 1
+          fi
+      - name: Merge on the verified head SHA
+        if: steps.candidate.outputs.pr != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          HEAD_SHA: ${{ steps.candidate.outputs.head_sha }}
+          PR: ${{ steps.candidate.outputs.pr }}
+        run: |
+          set -euo pipefail
+
+          actual=$(gh pr view "$PR" --json headRefOid --jq .headRefOid)
+          if [ "$actual" != "$HEAD_SHA" ]; then
+            echo "expected head $HEAD_SHA but found $actual; the head moved between the ci-gate check and the merge" >&2
+            exit 1
+          fi
+          gh pr merge "$PR" --auto --squash --match-head-commit "$HEAD_SHA"
