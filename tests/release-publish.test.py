@@ -1,10 +1,14 @@
-"""Pin the push-to-main draft train: trigger, jobs, release-please call,
-package ref, exact five assets, release-ID upload and the re-download check.
+"""Pin the push-to-main release train: trigger, jobs, release-please call,
+package ref, exact five assets, release-ID upload, the re-download check, the
+validation-gated publish, the published-byte re-verification and the release
+record.
 
 The train is the only place a public release is assembled, so a silent edit
 that drops the release-created condition, packages the workflow head instead of
 the release sha, weakens release-mode verification, uploads by tag instead of
-release ID, or stops re-hashing the draft must fail here before the run.
+release ID, publishes outside the release environment or an unvalidated draft,
+skips the published-byte re-hash, or drops the README line or the record must
+fail here before the run.
 """
 import re
 import sys
@@ -23,6 +27,10 @@ ASSETS = [
     "install.sh",
     "SHA256SUMS",
 ]
+README_LINE = ("curl -fsSL https://github.com/szTheory/geosatchel/"
+               "releases/latest/download/install.sh | sh")
+README_EXTRACT = (r"^curl -fsSL https://github\.com/szTheory/geosatchel/"
+                  r"releases/latest/download/install\.sh \| sh$")
 
 
 def indentation(line):
@@ -172,7 +180,7 @@ def test_triggers():
 
 def test_jobs():
     found = jobs(load(WORKFLOW))
-    for job_id in ("release-please", "package", "assemble"):
+    for job_id in ("release-please", "package", "assemble", "publish", "verify"):
         assert job_id in found, f"{WORKFLOW} is missing the {job_id} job"
     release_please = found["release-please"]
     assert field(release_please, "uses") == \
@@ -189,6 +197,9 @@ def test_jobs():
         "a reusable-workflow call cannot carry a job timeout")
     assert field(found["assemble"], "timeout-minutes") is not None, (
         "the assemble job must declare timeout-minutes")
+    for job_id in ("publish", "verify"):
+        assert field(found[job_id], "timeout-minutes") is not None, (
+            f"the {job_id} job must declare timeout-minutes")
 
 
 def test_release_please():
@@ -263,6 +274,100 @@ def test_assemble():
         assert entry in block, f"the assemble job env is missing {entry!r}"
 
 
+def test_publish():
+    job = jobs(load(WORKFLOW))["publish"]
+    block = "\n".join(job)
+    assert field(job, "environment") == "release", (
+        "publish must run in the release environment")
+    for entry in (
+            "GH_REPO: ${{ github.repository }}",
+            "REPO: ${{ github.repository }}",
+            "TAG: ${{ needs.release-please.outputs.tag }}",
+            "RELEASE_ID: ${{ needs.release-please.outputs.id }}",
+            "SHA: ${{ needs.release-please.outputs.sha }}"):
+        assert entry in block, f"the publish job env is missing {entry!r}"
+    assert "immutable: ${{ steps.immutability.outputs.immutable }}" in block, (
+        "the publish job must expose the immutability proof as an output")
+    mint = step_body(job, "Mint the GitHub App installation token")
+    assert mint is not None, "the publish job has no token step"
+    mint = "\n".join(mint)
+    for phrase in ("app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}",
+                   "private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}"):
+        assert phrase in mint, f"the publish token step is missing {phrase!r}"
+    pre = step_run(job, "Require a draft with exactly the five assets")
+    for phrase in (".draft", ".prerelease", "true false"):
+        assert phrase in pre, (
+            f"the pre-publish check is missing {phrase!r}")
+    publish = step_run(job, "Publish the release")
+    for phrase in ("-F draft=false", "-F prerelease=false",
+                   "-f make_latest=true", "false false"):
+        assert phrase in publish, (
+            f"the publish step is missing {phrase!r}")
+    latest = step_run(job, "Assert releases/latest resolves to the tag")
+    for phrase in ("releases/latest", ".tag_name", "for "):
+        assert phrase in latest, (
+            f"the latest assertion is missing {phrase!r}")
+    proof = step_run(job, "Prove immutability or record the fallback")
+    for phrase in ("gh release verify", "immutable=true", "immutable=false"):
+        assert phrase in proof, (
+            f"the immutability step is missing {phrase!r}")
+
+
+def test_verify():
+    job = jobs(load(WORKFLOW))["verify"]
+    block = "\n".join(job)
+    for entry in (
+            "GH_REPO: ${{ github.repository }}",
+            "REPO: ${{ github.repository }}",
+            "TAG: ${{ needs.release-please.outputs.tag }}",
+            "RELEASE_ID: ${{ needs.release-please.outputs.id }}",
+            "SHA: ${{ needs.release-please.outputs.sha }}"):
+        assert entry in block, f"the verify job env is missing {entry!r}"
+    mint = step_body(job, "Mint the GitHub App installation token")
+    assert mint is not None, "the verify job has no token step"
+    mint = "\n".join(mint)
+    for phrase in ("app-id: ${{ secrets.RELEASE_PLEASE_APP_ID }}",
+                   "private-key: ${{ secrets.RELEASE_PLEASE_APP_PRIVATE_KEY }}"):
+        assert phrase in mint, f"the verify token step is missing {phrase!r}"
+    for phrase in (
+            "mkdir -p docs/releases", "gh release download", "sha256sum -c",
+            "cmp tested/SHA256SUMS published/SHA256SUMS",
+            "tools/check-package.sh", "README.md",
+            "releases/latest/download/install.sh", "bash -o pipefail",
+            "docs/releases/", "$TAG.md", "GITHUB_STEP_SUMMARY", "git push",
+            "x-access-token", "needs.publish.outputs.immutable"):
+        assert phrase in block, f"the verify job is missing {phrase!r}"
+    record = step_run(job, "Write the release record")
+    for phrase in ("/Users/", ".local/"):
+        assert phrase in record, (
+            f"the record's private-path guard is missing {phrase!r}")
+
+
+def test_readme_line():
+    readme = (root / "README.md").read_text()
+    assert README_LINE in readme, (
+        "README.md must carry the exact install line")
+    matches = re.findall(README_EXTRACT, readme, re.MULTILINE)
+    assert len(matches) == 1, (
+        f"the workflow's extraction regex matched {len(matches)} README lines")
+    workflow = (workflows / WORKFLOW).read_text()
+    assert README_EXTRACT in workflow, (
+        "the verify job must extract the README line with the same regex")
+
+
+def test_invoked():
+    pattern = re.compile(
+        r"^\s*run:\s*python3 -I tests/release-publish\.test\.py\b",
+        re.MULTILINE)
+    for name in ("build.yml", "ci.yml"):
+        text = (workflows / name).read_text()
+        assert pattern.search(text), (
+            f"{name} must run tests/release-publish.test.py")
+    cmake = (root / "CMakeLists.txt").read_text()
+    assert "add_test(NAME release-publish" in cmake, (
+        "CMakeLists.txt must register the release-publish test")
+
+
 def test_package_ref():
     text = (workflows / PACKAGE).read_text()
     call = "\n".join(nested_block(load(PACKAGE), "on", "workflow_call") or [])
@@ -293,11 +398,16 @@ def main():
     test_jobs()
     test_release_please()
     test_assemble()
+    test_publish()
+    test_verify()
+    test_readme_line()
+    test_invoked()
     test_package_ref()
     test_pinned_actions()
     print("release-publish: the draft train packages the release sha, "
-          "validates exactly five assets, uploads by release ID and re-hashes "
-          "the draft")
+          "validates exactly five assets, uploads by release ID, re-hashes "
+          "the draft, publishes under the release environment and re-verifies "
+          "the published bytes and README line")
 
 
 if __name__ == "__main__":
