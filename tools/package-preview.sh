@@ -16,6 +16,26 @@ if [ "${#revision}" -ne 40 ]; then
     printf '%s\n' 'Supply the full source commit.' >&2
     exit 2
 fi
+# SOURCE.txt names the exact tree behind the archive, so refuse to stamp a
+# caller-supplied commit that is not HEAD or to package a dirty work tree.
+# An exported (non-git) source tree is allowed only with an explicit opt-out.
+if git -C "$src" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    head=$(git -C "$src" rev-parse HEAD 2>/dev/null) || {
+        printf '%s\n' 'Cannot resolve the source tree HEAD commit.' >&2
+        exit 2
+    }
+    if [ "$head" != "$revision" ]; then
+        printf '%s\n' "SOURCE_COMMIT $revision is not the source tree HEAD ($head)." >&2
+        exit 2
+    fi
+    if [ -n "$(git -C "$src" status --porcelain 2>/dev/null)" ]; then
+        printf '%s\n' 'The source tree is dirty; package a clean checkout.' >&2
+        exit 2
+    fi
+elif [ "${GS_ALLOW_EXPORTED_SOURCE:-}" != 1 ]; then
+    printf '%s\n' 'The source tree is not a git work tree; set GS_ALLOW_EXPORTED_SOURCE=1 to package an exported tree.' >&2
+    exit 2
+fi
 version=$(cat "$src/version.txt")
 old_ifs=$IFS
 IFS=.
