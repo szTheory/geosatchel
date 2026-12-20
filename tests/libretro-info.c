@@ -122,7 +122,7 @@ int main(int argc, char **argv)
     CHECK(info_value(path, "supported_extensions", value, sizeof value));
     CHECK(strcmp(value, "ngc|ngp") == 0);
     CHECK(info_value(path, "display_version", value, sizeof value));
-    CHECK(strcmp(value, "0.1.0-dev") == 0);
+    CHECK(strcmp(value, GS_EXPECTED_VERSION) == 0);
     CHECK(info_value(path, "systemname", value, sizeof value));
     CHECK(strcmp(value, "SNK Neo Geo Pocket Color") == 0);
     CHECK(info_value(path, "systemid", value, sizeof value));

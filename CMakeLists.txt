@@ -15,6 +15,13 @@ endif()
 project(geosatchel VERSION "${GS_VERSION}" LANGUAGES C)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/version.txt")
+# The libretro .info is generated unconditionally so install, test and package
+# consumers always read the same derived display_version.
+file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/adapters/libretro")
+configure_file(
+    "${CMAKE_CURRENT_SOURCE_DIR}/adapters/libretro/geosatchel_libretro.info.in"
+    "${CMAKE_CURRENT_BINARY_DIR}/adapters/libretro/geosatchel_libretro.info"
+    @ONLY)
 
 include(CTest)
 include(GNUInstallDirs)

@@ -15,7 +15,7 @@ target_link_libraries(geosatchel-libretro PRIVATE geosatchel)
 gs_c_target(geosatchel-libretro)
 install(TARGETS geosatchel-libretro LIBRARY DESTINATION "${CMAKE_INSTALL_LIBDIR}/libretro"
     RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}/libretro")
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/geosatchel_libretro.info"
+install(FILES "${PROJECT_BINARY_DIR}/adapters/libretro/geosatchel_libretro.info"
     DESTINATION "${CMAKE_INSTALL_LIBDIR}/libretro")
 
 if(UNIX)
@@ -64,9 +64,11 @@ if(BUILD_TESTING)
     target_include_directories(gs-libretro-info-test PRIVATE "${retro_include}"
         "${PROJECT_SOURCE_DIR}/include")
     target_link_libraries(gs-libretro-info-test PRIVATE geosatchel-libretro)
+    target_compile_definitions(gs-libretro-info-test PRIVATE
+        GS_EXPECTED_VERSION="${PROJECT_VERSION}")
     gs_c_target(gs-libretro-info-test)
     add_test(NAME libretro-info COMMAND gs-libretro-info-test
-        "${CMAKE_CURRENT_SOURCE_DIR}/geosatchel_libretro.info")
+        "${PROJECT_BINARY_DIR}/adapters/libretro/geosatchel_libretro.info")
     add_test(NAME sweep COMMAND Python3::Interpreter
         "${PROJECT_SOURCE_DIR}/tests/sweep.test.py" "$<TARGET_FILE:gs-libretro-probe>"
         "${fixture_dir}" "${boot_cart}" "${lag3_cart}" "${control_active_cart}")
@@ -113,5 +115,7 @@ if(BUILD_TESTING AND UNIX)
     target_include_directories(gs-package-check PRIVATE "${retro_include}"
         "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
     target_link_libraries(gs-package-check PRIVATE ${CMAKE_DL_LIBS})
+    target_compile_definitions(gs-package-check PRIVATE
+        GS_EXPECTED_VERSION="${PROJECT_VERSION}")
     gs_c_target(gs-package-check)
 endif()
