@@ -335,7 +335,9 @@ def test_verify():
             "tools/check-package.sh", "README.md",
             "releases/latest/download/install.sh", "bash -o pipefail",
             "docs/releases/", "$TAG.md", "GITHUB_STEP_SUMMARY", "git push",
-            "x-access-token", "needs.publish.outputs.immutable"):
+            "x-access-token", "needs.publish.outputs.immutable",
+            "release-record/$TAG", "gh pr create", "gh pr merge",
+            "--auto --squash", "--match-head-commit"):
         assert phrase in block, f"the verify job is missing {phrase!r}"
     record = step_run(job, "Write the release record")
     for phrase in ("/Users/", ".local/"):
