@@ -1,5 +1,6 @@
 """Prove install.sh against a fixture release served over file://."""
 import hashlib
+import json
 import os
 import platform
 import re
@@ -18,6 +19,9 @@ INSTALL_LINE = (
     "https://github.com/szTheory/geosatchel/releases/latest/download/install.sh | sh")
 RELEASES_LITERAL = "releases/latest/download/install.sh"
 TAG = "v0.0.0-test"
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+SCHEMA = "geosatchel-install-receipt/v1"
+INSTALLED = ("geosatchel_libretro.info", "geosatchel-boot.bios")
 
 HOSTS = {
     ("Linux", "x86_64"): (
@@ -27,6 +31,10 @@ HOSTS = {
         "geosatchel-libretro-macos-arm64.tar.gz",
         "geosatchel_libretro.dylib"),
 }
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def test_readme_and_script():
@@ -44,33 +52,73 @@ def test_readme_and_script():
         "install.sh must name the supported platform pairs")
 
 
-def build_release(fixture, asset, core):
+def build_release(fixture, asset, core, tag=TAG):
     """A fixture release directory holding the host archive and its SHA256SUMS."""
-    release = fixture / "download" / TAG
+    release = fixture / "download" / tag
     release.mkdir(parents=True)
     stem = asset[:-len(".tar.gz")]
-    stage = fixture / "stage" / stem
+    stage = fixture / "stage" / tag / stem
     stage.mkdir(parents=True)
     (stage / core).write_bytes(b"fake geosatchel core\n")
     (stage / "geosatchel_libretro.info").write_text(
         'display_name = "Fake"\n', encoding="utf-8")
+    (stage / "geosatchel-boot.bios").write_bytes(b"fake boot firmware\n")
+    (stage / "SOURCE.txt").write_text(
+        "version=0.0.0\n"
+        f"source_commit={COMMIT}\n"
+        "platform=linux-x86_64\n"
+        "source=https://example.com/geosatchel\n",
+        encoding="utf-8")
+    staged = sorted(path.name for path in stage.iterdir())
+    sums = "".join(f"{sha256(stage / name)}  {name}\n" for name in staged)
+    (stage / "SHA256SUMS").write_text(sums, encoding="utf-8")
     archive = release / asset
     subprocess.run(
         ["tar", "-czf", str(archive), "-C", str(stage.parent), stem],
         check=True)
-    digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+    digest = sha256(archive)
     (release / "SHA256SUMS").write_text(
         f"{digest}  {asset}\n", encoding="utf-8")
     return release
 
 
-def run_install(fixture, dest):
+def run_install(fixture, dest, tag=TAG, extra=None):
     env = dict(os.environ)
+    env["HOME"] = str(fixture)
     env["GS_BASE_URL"] = fixture.as_uri()
     env["GS_INSTALL_DIR"] = str(dest)
+    env.pop("GS_LATEST_TAG", None)
+    env.update(extra or {})
+    args = ["sh", str(install_sh)]
+    if tag is not None:
+        args += ["--version", tag]
     return subprocess.run(
-        ["sh", str(install_sh), "--version", TAG],
-        env=env, capture_output=True, text=True)
+        args, env=env, capture_output=True, text=True)
+
+
+def assert_receipt(dest, core):
+    receipt_path = dest / "receipt.json"
+    assert receipt_path.is_file(), "the installer must write receipt.json"
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    assert receipt["schema"] == SCHEMA, (
+        f"receipt schema = {receipt['schema']!r}")
+    assert receipt["tag"] == TAG, f"receipt tag = {receipt['tag']!r}"
+    assert receipt["source_commit"] == COMMIT, (
+        f"receipt source_commit = {receipt['source_commit']!r}")
+    assert receipt["version"] == "0.0.0", (
+        f"receipt version = {receipt['version']!r}")
+    assert receipt["installed_at"], "receipt must carry installed_at"
+    core_sha = sha256(dest / core)
+    assert receipt["core_sha256"] == core_sha, (
+        "receipt core_sha256 must equal the installed core digest")
+    assert receipt["launcher_pin"] == core_sha, (
+        "the launcher pin must equal core_sha256 at install time")
+    expected = {core, *INSTALLED}
+    assert set(receipt["files"]) == expected, (
+        f"receipt files = {sorted(receipt['files'])}, expected {sorted(expected)}")
+    for name, digest in receipt["files"].items():
+        assert digest == sha256(dest / name), (
+            f"receipt digest for {name} does not match the installed file")
 
 
 def test_installs_fixture(fixture, release, asset, core):
@@ -79,10 +127,21 @@ def test_installs_fixture(fixture, release, asset, core):
     assert done.returncode == 0, (
         f"fixture install: rc={done.returncode} stderr={done.stderr!r}")
     assert (dest / core).is_file(), f"installer did not place {core}"
-    assert (dest / "geosatchel_libretro.info").is_file(), (
-        "installer did not place geosatchel_libretro.info")
+    for name in INSTALLED:
+        assert (dest / name).is_file(), f"installer did not place {name}"
     assert TAG in done.stdout, (
         f"installer must print the resolved tag: {done.stdout!r}")
+    assert str(dest / "receipt.json") in done.stdout, (
+        f"installer must name the receipt path: {done.stdout!r}")
+    assert_receipt(dest, core)
+
+
+def test_latest_resolution(fixture, release, asset, core):
+    dest = fixture / "latest"
+    done = run_install(fixture, dest, tag=None, extra={"GS_LATEST_TAG": TAG})
+    assert done.returncode == 0, (
+        f"latest-resolution install: rc={done.returncode} stderr={done.stderr!r}")
+    assert_receipt(dest, core)
 
 
 def test_digest_mismatch(fixture, release, asset, core):
@@ -131,12 +190,13 @@ def main():
         try:
             release = build_release(fixture, asset, core)
             test_installs_fixture(fixture, release, asset, core)
+            test_latest_resolution(fixture, release, asset, core)
             test_digest_mismatch(fixture, release, asset, core)
             test_missing_checksum_line(fixture, release, asset)
         finally:
             shutil.rmtree(fixture, ignore_errors=True)
-        message = ("install: fixture install, digest mismatch and missing "
-                   "checksum line passed")
+        message = ("install: fixture install, receipt, latest resolution, "
+                   "digest mismatch and missing checksum line passed")
     else:
         message = (f"install: skipped execution cases on {os_name}/{arch} "
                    "(supported: Linux x86_64 and macOS arm64)")
