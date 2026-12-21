@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/szTheory/geosatchel/compare/v0.20.2...v0.21.0) (2026-12-21)
+
+
+### Features
+
+* **41:** install with a receipt, check state, and roll back ([#15](https://github.com/szTheory/geosatchel/issues/15)) ([0615358](https://github.com/szTheory/geosatchel/commit/0615358ab7c81757678f85f4c2bdc595ae6d5682))
+
 ## [0.20.2](https://github.com/szTheory/geosatchel/compare/v0.20.1...v0.20.2) (2026-12-20)
 
 
