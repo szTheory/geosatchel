@@ -148,6 +148,9 @@ if(BUILD_TESTING)
         add_test(NAME install COMMAND Python3::Interpreter
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/install.test.py"
             "${CMAKE_CURRENT_SOURCE_DIR}")
+        add_test(NAME install-receipt COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/install-receipt.test.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}")
     endif()
     add_executable(gs-version-test tests/version.c)
     target_include_directories(gs-version-test PRIVATE include)

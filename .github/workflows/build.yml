@@ -27,6 +27,8 @@ jobs:
         run: python3 -I tests/release-automation.test.py "$GITHUB_WORKSPACE"
       - name: Check the installer
         run: python3 -I tests/install.test.py "$GITHUB_WORKSPACE"
+      - name: Check the installer receipt
+        run: python3 -I tests/install-receipt.test.py "$GITHUB_WORKSPACE"
       - name: Check the release publish structure
         run: python3 -I tests/release-publish.test.py "$GITHUB_WORKSPACE"
       - name: Build and verify the native and SDK diagnostic

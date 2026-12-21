@@ -34,8 +34,9 @@ See the [diagnostic profile](docs/diagnostic.md) for the exact guest and SDK beh
 ## Install
 
 The one-line installer downloads `install.sh` from the latest release, verifies
-the archive against the release `SHA256SUMS`, and extracts the core and
-`geosatchel_libretro.info` into `~/.local/share/geosatchel`:
+the archive against the release `SHA256SUMS`, and installs the core,
+`geosatchel_libretro.info` and the authored `geosatchel-boot.bios` firmware
+into `~/.local/share/geosatchel`:
 
 ```sh
 curl -fsSL https://github.com/szTheory/geosatchel/releases/latest/download/install.sh | sh
@@ -44,3 +45,38 @@ curl -fsSL https://github.com/szTheory/geosatchel/releases/latest/download/insta
 Pass `--version vX.Y.Z` to pin a release instead of the latest one, and set
 `GS_INSTALL_DIR` to change the destination directory. Linux x86_64 and macOS
 arm64 are supported; the Windows archive is downloaded by hand.
+
+The installer writes `~/.local/share/geosatchel/receipt.json` (or
+`$GS_INSTALL_DIR/receipt.json`) as its last step, so a partial install never
+looks complete. The receipt records the release tag, the source commit, the
+installed core digest as `core_sha256`, the launcher pin, and a SHA-256 for
+every installed file. The receipt uses the Python 3 standard library, which the
+installer requires. The installer only writes under the install directory; it
+never reads, writes or deletes saves, states or ROMs.
+
+To check an install without changing it, download the same script and run it
+with `--check`. The `releases/latest/download/install.sh` one-line command
+serves the receipted installer only after the next release, so the check flow
+downloads from `main`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/szTheory/geosatchel/main/install.sh -o install.sh
+sh install.sh --check
+```
+
+`--check` reports `up to date`, `update available` or `unknown` from the
+receipt, the installed files and `releases/latest`, and leaves the install
+directory byte-for-byte unchanged.
+
+Each install over a valid receipt first saves the current files under
+`previous/` and the current receipt as `receipt.previous.json`, so there is one
+rollback level. To undo the last install:
+
+```sh
+sh install.sh --rollback
+```
+
+`--rollback` verifies the previous receipt and every saved file, restores the
+core, `.info`, authored firmware and the recorded launcher pin byte-for-byte,
+then removes `previous/` and `receipt.previous.json`. It uses no network and
+never touches saves, states or ROMs.
