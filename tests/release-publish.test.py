@@ -284,6 +284,8 @@ def test_assemble():
     block = "\n".join(job)
     for asset in ASSETS:
         assert asset in block, f"the assemble job is missing {asset!r}"
+    assert "draft_tag" in block and "refusing to publish an untagged release" in block, (
+        "assemble must refuse a draft whose tag_name is not the release tag")
     verify = step_run(job, "Verify the release assets")
     assert "python3 -I tools/package.py verify --out dist --assets release" \
         in verify, "the assembled directory must be verified in release mode"
