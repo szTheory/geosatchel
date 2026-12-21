@@ -135,6 +135,14 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
+          # release-please can create the draft before its tag ref is visible,
+          # which leaves the release named "untagged-<sha>" and publishes it
+          # under a tag nobody can download. Refuse that state here.
+          draft_tag=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .tag_name)
+          if [ "$draft_tag" != "$TAG" ]; then
+            echo "::error::draft release $RELEASE_ID is tagged '$draft_tag', expected '$TAG'; refusing to publish an untagged release."
+            exit 1
+          fi
           actual=$(gh api "repos/$REPO/releases/$RELEASE_ID/assets" --jq '.[].name' | sort)
           expected=$(printf '%s\n' \
             geosatchel-libretro-linux-x86_64.tar.gz \
