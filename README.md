@@ -55,9 +55,9 @@ installer requires. The installer only writes under the install directory; it
 never reads, writes or deletes saves, states or ROMs.
 
 To check an install without changing it, download the same script and run it
-with `--check`. The `releases/latest/download/install.sh` one-line command
-serves the receipted installer only after the next release, so the check flow
-downloads from `main`:
+with `--check`. Releases from `v0.21.0` onward serve the receipted installer at
+`releases/latest/download/install.sh`; the check flow below downloads from
+`main` so it also works against an older release:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/szTheory/geosatchel/main/install.sh -o install.sh
