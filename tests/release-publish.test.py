@@ -436,6 +436,10 @@ def test_verify():
             "--auto --squash", "--match-head-commit"):
         assert phrase in block, f"the verify job is missing {phrase!r}"
     record = step_run(job, "Write the release record")
+    assert "<!-- geosatchel-release-notes -->" in record, (
+        "the record must skip the curated notes when picking the change")
+    assert "changelog=$(printf" in record, (
+        "the record must derive the change from the changelog below the marker")
     for phrase in ("/Users/", ".local/"):
         assert phrase in record, (
             f"the record's private-path guard is missing {phrase!r}")

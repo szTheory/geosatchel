@@ -444,7 +444,15 @@ jobs:
         run: |
           mkdir -p docs/releases
           body=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .body)
-          change=$(printf '%s\n' "$body" | grep -m1 -E '^[*-+] ' \
+          # The curated notes sit above the marker, so skip them when picking
+          # the player-visible change; otherwise the first platform limit wins.
+          if printf '%s\n' "$body" | grep -q '<!-- geosatchel-release-notes -->'; then
+            changelog=$(printf '%s\n' "$body" \
+              | sed -n '/<!-- geosatchel-release-notes -->/,$p')
+          else
+            changelog=$body
+          fi
+          change=$(printf '%s\n' "$changelog" | grep -m1 -E '^[*-+] ' \
             | sed -E 's/^[*-+] //')
           if [ -z "$change" ]; then
             echo "::error::release $RELEASE_ID body names no player-visible change bullet."
