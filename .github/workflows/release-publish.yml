@@ -165,6 +165,71 @@ jobs:
           gh release download "$TAG" --dir uploaded
           (cd uploaded && sha256sum -c ../dist/SHA256SUMS)
 
+      # The published page must state the platform limits that
+      # docs/release-notes.md curates, but release-please only writes its
+      # generated changelog. Prepend the notes once and keep the changelog
+      # below them. The marker makes a re-run a no-op, and the composed JSON
+      # is built with python3 so quotes and newlines are escaped correctly
+      # rather than passed through a shell variable.
+      - name: Prepend the curated release notes to the draft body
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          notes_file=docs/release-notes.md
+          marker='<!-- geosatchel-release-notes -->'
+          if ! test -f "$notes_file"; then
+            echo "::error::$notes_file is missing at the release commit $SHA."
+            exit 1
+          fi
+          work=$(mktemp -d)
+          body_file="$work/current-body.md"
+          body_json="$work/body.json"
+          gh api "repos/$REPO/releases/$RELEASE_ID" --jq .body > "$body_file"
+          status=0
+          python3 -I - "$notes_file" "$body_file" "$marker" > "$body_json" <<'PY' || status=$?
+          import json
+          import sys
+
+          notes_path, body_path, marker = sys.argv[1:4]
+          with open(notes_path, encoding="utf-8") as handle:
+              notes = handle.read().strip("\n")
+          with open(body_path, encoding="utf-8") as handle:
+              changelog = handle.read().rstrip("\n")
+          if not notes.strip():
+              print("docs/release-notes.md is empty", file=sys.stderr)
+              sys.exit(11)
+          if not changelog.strip() or changelog.strip() == "null":
+              print("draft release body has no generated changelog", file=sys.stderr)
+              sys.exit(12)
+          if marker in changelog or changelog.startswith(notes):
+              sys.exit(10)
+          body = notes + "\n\n" + marker + "\n\n---\n\n" + changelog + "\n"
+          json.dump({"body": body}, sys.stdout)
+          PY
+          if [ "$status" -eq 10 ]; then
+            echo "draft body already carries the curated notes; not prepending a second copy."
+            exit 0
+          fi
+          if [ "$status" -ne 0 ]; then
+            echo "::error::could not compose the draft body (composer exit $status)."
+            exit 1
+          fi
+          first_change=$(grep -m1 -E '^[*-+] ' "$body_file" || true)
+          gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" \
+            --input - < "$body_json" > /dev/null
+          body=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .body)
+          for phrase in "macOS arm64" "flash persistence"; do
+            if ! printf '%s\n' "$body" | grep -qF "$phrase"; then
+              echo "::error::draft body lost the platform limit '$phrase' after the patch."
+              exit 1
+            fi
+          done
+          if [ -n "$first_change" ] && \
+              ! printf '%s\n' "$body" | grep -qF "$first_change"; then
+            echo "::error::draft body lost the generated changelog's first bullet."
+            exit 1
+          fi
+
       - name: Upload the tested digests
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
@@ -229,6 +294,19 @@ jobs:
             printf '%s\n' "$expected"
             echo "actual:"
             printf '%s\n' "$actual"
+            exit 1
+          fi
+          # docs/release-notes.md states the platform limits the published page
+          # must carry. A body that lost the curated notes is not publishable.
+          body=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .body)
+          missing=
+          for phrase in "macOS arm64" "flash persistence"; do
+            if ! printf '%s\n' "$body" | grep -qF "$phrase"; then
+              missing="$missing '$phrase'"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::release $RELEASE_ID body is missing the platform limit(s):$missing; refusing to publish outside the owner environment gate."
             exit 1
           fi
 
@@ -327,6 +405,24 @@ jobs:
           (cd published && sha256sum -c "$GITHUB_WORKSPACE/tested/SHA256SUMS")
           cmp tested/SHA256SUMS published/SHA256SUMS
 
+      # The published body is part of the release surface. If the curated notes
+      # that carry the platform limits were lost, verification fails.
+      - name: Require the published body to carry the platform limits
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: |
+          body=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .body)
+          missing=
+          for phrase in "macOS arm64" "flash persistence"; do
+            if ! printf '%s\n' "$body" | grep -qF "$phrase"; then
+              missing="$missing '$phrase'"
+            fi
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::published release $RELEASE_ID body is missing the platform limit(s):$missing."
+            exit 1
+          fi
+
       - name: Load the packaged core
         run: tools/check-package.sh published/geosatchel-libretro-linux-x86_64.tar.gz
 
@@ -348,7 +444,15 @@ jobs:
         run: |
           mkdir -p docs/releases
           body=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .body)
-          change=$(printf '%s\n' "$body" | grep -m1 -E '^[*-+] ' \
+          # The curated notes sit above the marker, so skip them when picking
+          # the player-visible change; otherwise the first platform limit wins.
+          if printf '%s\n' "$body" | grep -q '<!-- geosatchel-release-notes -->'; then
+            changelog=$(printf '%s\n' "$body" \
+              | sed -n '/<!-- geosatchel-release-notes -->/,$p')
+          else
+            changelog=$body
+          fi
+          change=$(printf '%s\n' "$changelog" | grep -m1 -E '^[*-+] ' \
             | sed -E 's/^[*-+] //')
           if [ -z "$change" ]; then
             echo "::error::release $RELEASE_ID body names no player-visible change bullet."
