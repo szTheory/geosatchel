@@ -447,6 +447,21 @@ def test_rollback(fixture, asset, core):
     assert_sentinels(sentinels)
 
 
+def test_invoked():
+    """The receipt proof must run where the gate is enforced."""
+    pattern = re.compile(
+        r"^\s*run:\s*python3 -I tests/install-receipt\.test\.py\b",
+        re.MULTILINE)
+    for name in ("build.yml", "ci.yml"):
+        text = (root / ".github" / "workflows" / name).read_text(
+            encoding="utf-8")
+        assert pattern.search(text), (
+            f"{name} must run tests/install-receipt.test.py")
+    cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+    assert "add_test(NAME install-receipt" in cmake, (
+        "CMakeLists.txt must register the install-receipt test")
+
+
 def main():
     os_name = platform.system()
     arch = platform.machine()
@@ -467,6 +482,7 @@ def main():
     else:
         message = (f"install-receipt: skipped execution cases on {os_name}/{arch} "
                    "(supported: Linux x86_64 and macOS arm64)")
+    test_invoked()
     print(message)
 
 

@@ -67,3 +67,16 @@ sh install.sh --check
 `--check` reports `up to date`, `update available` or `unknown` from the
 receipt, the installed files and `releases/latest`, and leaves the install
 directory byte-for-byte unchanged.
+
+Each install over a valid receipt first saves the current files under
+`previous/` and the current receipt as `receipt.previous.json`, so there is one
+rollback level. To undo the last install:
+
+```sh
+sh install.sh --rollback
+```
+
+`--rollback` verifies the previous receipt and every saved file, restores the
+core, `.info`, authored firmware and the recorded launcher pin byte-for-byte,
+then removes `previous/` and `receipt.previous.json`. It uses no network and
+never touches saves, states or ROMs.
