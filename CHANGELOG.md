@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/szTheory/geosatchel/compare/v0.21.0...v0.22.0) (2026-12-21)
+
+
+### Features
+
+* **41:** publish curated release notes in the release body ([#21](https://github.com/szTheory/geosatchel/issues/21)) ([296755c](https://github.com/szTheory/geosatchel/commit/296755c10dee4e7ccca8d4cac3825e5b65625814))
+
 ## [0.21.0](https://github.com/szTheory/geosatchel/compare/v0.20.2...v0.21.0) (2026-12-21)
 
 
