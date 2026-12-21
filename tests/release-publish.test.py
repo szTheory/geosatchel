@@ -1,17 +1,21 @@
 """Pin the push-to-main release train: trigger, jobs, release-please call,
 package ref, exact five assets, release-ID upload, the re-download check, the
-validation-gated publish, the published-byte re-verification and the release
-record.
+curated-notes body patch, the validation-gated publish, the published-byte
+re-verification and the release record.
 
 The train is the only place a public release is assembled, so a silent edit
 that drops the release-created condition, packages the workflow head instead of
 the release sha, weakens release-mode verification, uploads by tag instead of
-release ID, publishes outside the release environment or an unvalidated draft,
-skips the published-byte re-hash, or drops the README line or the record must
-fail here before the run.
+release ID, skips the curated release notes, publishes outside the release
+environment or an unvalidated draft, skips the published-byte re-hash, or drops
+the README line or the record must fail here before the run.
 """
+import json
 import re
+import subprocess
 import sys
+import tempfile
+import textwrap
 from pathlib import Path
 
 root = Path(sys.argv[1]).resolve()
@@ -27,6 +31,8 @@ ASSETS = [
     "install.sh",
     "SHA256SUMS",
 ]
+PLATFORM_LIMITS = ["macOS arm64", "flash persistence"]
+NOTES_MARKER = "<!-- geosatchel-release-notes -->"
 README_LINE = ("curl -fsSL https://github.com/szTheory/geosatchel/"
                "releases/latest/download/install.sh | sh")
 README_EXTRACT = (r"^curl -fsSL https://github\.com/szTheory/geosatchel/"
@@ -163,6 +169,34 @@ def step_run(job_lines, step_name):
     raise AssertionError(f"step {step_name!r} has no run")
 
 
+def composer_source(run_text):
+    """The python3 heredoc embedded in the body-patch step, dedented."""
+    lines = run_text.splitlines()
+    for index, line in enumerate(lines):
+        if "<<'PY'" in line:
+            body = []
+            for child in lines[index + 1:]:
+                if child.strip() == "PY":
+                    return textwrap.dedent("\n".join(body)) + "\n"
+                body.append(child)
+    raise AssertionError("the body-patch step has no python3 heredoc")
+
+
+def compose(source, notes, changelog, marker=NOTES_MARKER):
+    """Run the embedded composer against files in a throwaway directory."""
+    with tempfile.TemporaryDirectory() as tmp:
+        notes_path = Path(tmp) / "notes.md"
+        body_path = Path(tmp) / "body.md"
+        script_path = Path(tmp) / "compose.py"
+        notes_path.write_text(notes, encoding="utf-8")
+        body_path.write_text(changelog, encoding="utf-8")
+        script_path.write_text(source, encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, "-I", str(script_path), str(notes_path),
+             str(body_path), marker],
+            capture_output=True, text=True)
+
+
 def test_triggers():
     lines = load(WORKFLOW)
     triggers = trigger_keys(lines)
@@ -278,6 +312,58 @@ def test_assemble():
         assert entry in block, f"the assemble job env is missing {entry!r}"
 
 
+def test_curated_notes_body():
+    job = jobs(load(WORKFLOW))["assemble"]
+    patch = step_run(job, "Prepend the curated release notes to the draft body")
+    for phrase in (
+            "docs/release-notes.md",
+            'gh api "repos/$REPO/releases/$RELEASE_ID" --jq .body',
+            "--method PATCH",
+            "--input -",
+            "python3 -I",
+            NOTES_MARKER,
+            "sys.exit(10)",
+            '"macOS arm64"',
+            '"flash persistence"'):
+        assert phrase in patch, f"the body-patch step is missing {phrase!r}"
+    assert "-f body" not in patch, (
+        "the body must be sent as JSON on stdin, not with -f body=")
+    assert "github.token" not in patch, (
+        "the body patch must use the minted App token")
+
+    notes = (root / "docs" / "release-notes.md").read_text(encoding="utf-8")
+    changelog = ("## [0.21.0](https://example.test/compare)\n\n"
+                 "### Features\n\n"
+                 "* **41:** install with a receipt "
+                 "([#15](https://example.test/15))\n")
+    source = composer_source(patch)
+    first = compose(source, notes, changelog)
+    assert first.returncode == 0, first.stderr
+    composed = json.loads(first.stdout)["body"]
+    assert composed.startswith(notes.rstrip("\n")), (
+        "the composed body must start with the curated notes")
+    assert NOTES_MARKER in composed, (
+        "the composed body must carry the idempotency marker")
+    assert "\n\n---\n\n" in composed, (
+        "the notes and changelog must be separated by a rule")
+    assert composed.rstrip("\n").endswith(changelog.rstrip("\n")), (
+        "the generated changelog must stay intact below the notes")
+    for phrase in PLATFORM_LIMITS:
+        assert phrase in composed, (
+            f"the composed body is missing the limit {phrase!r}")
+
+    again = compose(source, notes, composed)
+    assert again.returncode == 10, (
+        "a second pass over a composed body must be a no-op")
+    assert again.stdout == "", (
+        "the idempotent pass must emit no patch JSON")
+
+    legacy = compose(source, notes,
+                     notes.rstrip("\n") + "\n\n## Changelog\n\n* one\n")
+    assert legacy.returncode == 10, (
+        "a body already starting with the notes must not gain a second copy")
+
+
 def test_publish():
     job = jobs(load(WORKFLOW))["publish"]
     block = "\n".join(job)
@@ -302,6 +388,12 @@ def test_publish():
     for phrase in (".draft", ".prerelease", "true false"):
         assert phrase in pre, (
             f"the pre-publish check is missing {phrase!r}")
+    for phrase in PLATFORM_LIMITS:
+        assert phrase in pre, (
+            f"the pre-publish check must require the platform limit {phrase!r}")
+    assert "missing" in pre and "::error::" in pre, (
+        "the pre-publish limit check must fail with a diagnostic naming what "
+        "is missing")
     publish = step_run(job, "Publish the release")
     for phrase in ("-F draft=false", "-F prerelease=false",
                    "-f make_latest=true", "false false"):
@@ -347,6 +439,11 @@ def test_verify():
     for phrase in ("/Users/", ".local/"):
         assert phrase in record, (
             f"the record's private-path guard is missing {phrase!r}")
+    limits = step_run(
+        job, "Require the published body to carry the platform limits")
+    for phrase in PLATFORM_LIMITS + ["::error::"]:
+        assert phrase in limits, (
+            f"the published-body limit check is missing {phrase!r}")
     guard = re.search(r"grep -Eq '([^']+)' \"docs/releases/\$TAG\.md\"", record)
     assert guard, "the record's private-path guard pattern is not extractable"
     pattern = guard.group(1)
@@ -436,6 +533,7 @@ def main():
     test_jobs()
     test_release_please()
     test_assemble()
+    test_curated_notes_body()
     test_publish()
     test_verify()
     test_readme_line()
