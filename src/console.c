@@ -3,6 +3,7 @@
    power button wakes it from this state, whatever cartridge is now in it. */
 #include "pocket.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* RAM offsets of the language at 6F87h and of the firmware's 16-bit sum over
@@ -37,16 +38,21 @@ gs_status gs_reset_preserving_memory(gs_machine *machine)
     if (!machine->cart_bytes)
         return GS_NO_CART;
     /* The battery keeps RAM and the clock while the console resets; every
-       other register, the video and the sound chip start over. */
-    uint8_t ram[0x4000];
+       other register, the video and the sound chip start over. The snapshot is
+       heap-owned so a small host stack (some libretro ports run the core thread
+       with tens of KiB) cannot overflow it during a reset. */
+    uint8_t *ram = malloc(sizeof(machine->run.ram));
+    if (!ram)
+        return GS_INVALID_ARGUMENT;
     uint8_t clock[7];
-    memcpy(ram, machine->run.ram, sizeof(ram));
+    memcpy(ram, machine->run.ram, sizeof(machine->run.ram));
     memcpy(clock, machine->run.io + RTC, sizeof(clock));
     gs_status status = gs_reset(machine);
     if (status == GS_OK) {
-        memcpy(machine->run.ram, ram, sizeof(ram));
+        memcpy(machine->run.ram, ram, sizeof(machine->run.ram));
         memcpy(machine->run.io + RTC, clock, sizeof(clock));
     }
+    free(ram);
     return status;
 }
 
