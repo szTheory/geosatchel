@@ -274,6 +274,65 @@ def control_active_pair():
     return bios, cart
 
 
+def console_pair():
+    """The console journey: first-time setup, power-off, restore and resume.
+
+    A fresh launch runs setup, records witness 0x02, writes the RAM marker and
+    ends in a busy spin (a halting cart would consume the pending power-on NMI
+    too early). Power-off arrives as the 0xff20 NMI, which sets the standby
+    bytes io[0xb8]/io[0xb9] and halts. A restored launch sees the marker,
+    skips setup (witness 0x01) and keeps the play sentinel at 0x6f20.
+    """
+    cart = bytearray(b"\xff" * (512 * 1024))
+    cart[:0x40] = bytes(0x40)
+    cart[0x1c:0x20] = (0x200300).to_bytes(4, "little")
+    cart[0x23] = 0x10
+    cart[0x24:0x24 + len(b"CONSOLE WITNESS")] = b"CONSOLE WITNESS"
+    irq = bytes.fromhex(
+        "c1 b0 00 21 c9 cc 10 66 0e "
+        "c1 20 6f 21 c9 cf 00 6e 13 f1 20 6f 00 5a "
+        "c1 b0 00 21 c9 cc 20 66 05 f1 20 6f 00 5b "
+        "c1 20 6f 21 c9 cf 00 66 04 f1 e0 83 41 07"
+    )
+    cart[0x200:0x200 + len(irq)] = irq
+    entry = bytes.fromhex(
+        "47 00 70 00 00 "
+        "c1 00 6f 21 c9 cf 5a 66 11 "
+        "f1 10 6f 00 02 f1 e0 83 00 02 f1 00 6f 00 5a "
+        "68 0a "
+        "f1 10 6f 00 01 f1 e0 83 00 01 "
+        "40 00 02 20 00 f1 cc 6f 60 "
+        "f1 00 80 00 80 08 71 04 06 00 68 fe"
+    )
+    cart[0x300:0x300 + len(entry)] = entry
+
+    firmware = bytearray(b"\xff" * 0x10000)
+    firmware[0xff00:0xff03] = bytes.fromhex("00 01 ff")
+    firmware[0xff20:0xff24] = bytes.fromhex("c0 01 ff 00")
+    firmware[0xff2c:0xff30] = bytes.fromhex("80 01 ff 00")
+    firmware[0x0100:0x0105] = bytes.fromhex("47 00 6c 00 00")
+    firmware[0x0105:0x0108] = bytes.fromhex("08 b3 04")
+    firmware[0x0108:0x010f] = bytes.fromhex("e2 1c 00 20 20 b0 d8")
+    dispatch = bytes.fromhex(
+        "38 c0 b0 21 f1 82 6f 41 e1 cc 6f 20 38 af 04 20 0f 04 00"
+    )
+    firmware[0x0180:0x0180 + len(dispatch)] = dispatch
+    handler = bytes.fromhex(
+        "c1 b8 00 21 c9 cf aa 66 07 08 b8 aa 08 b9 aa 05 "
+        "08 b8 00 08 b9 00 1b 00 01 ff"
+    )
+    firmware[0x01c0:0x01c0 + len(handler)] = handler
+    return firmware, cart
+
+
+def console_foreign(firmware):
+    """The witness firmware with one unreferenced byte changed, so the digest
+    differs but the behavior is identical for the wrong-BIOS refusal test."""
+    foreign = bytearray(firmware)
+    foreign[0x8000] = 0x42
+    return bytes(foreign)
+
+
 if __name__ == "__main__":
     (root := Path(sys.argv[1])).mkdir(parents=True, exist_ok=True)
     (root / "color-diagnostic.ngc").write_bytes(diagnostic())
@@ -289,6 +348,10 @@ if __name__ == "__main__":
     (root / "lag6-witness.ngc").write_bytes(lag_pair(progress_pair(cart), 6))
     (root / "flash-lag3-witness.ngc").write_bytes(lag_pair(progress_pair(cart), 3, flash=True))
     (root / "control-active.ngc").write_bytes(control_active_pair()[1])
+    console_bios, console_cart = console_pair()
+    (root / "console-witness.bios").write_bytes(console_bios)
+    (root / "console-witness.ngc").write_bytes(console_cart)
+    (root / "console-foreign.bios").write_bytes(console_foreign(console_bios))
     full_cart = cart + b"\xff" * len(cart)
     (root / "progress-8mbit-witness.ngc").write_bytes(progress_pair(full_cart, 0x2fa100))
     for name, copies, slot, base in (("16mbit", 4, 0x3fa100, 0x200000),
