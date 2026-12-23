@@ -131,7 +131,16 @@ int main(int argc, char **argv)
         CHECK(argc == 6);
         expected = (unsigned)strtoul(argv[5], NULL, 0);
     } else {
-        CHECK(strcmp(mode, "play-a") == 0);
+        CHECK(strcmp(mode, "play-a") == 0 || strcmp(mode, "power-off-fail") == 0 ||
+              strcmp(mode, "fault") == 0);
+        if (strcmp(mode, "fault") == 0) {
+            /* The guest starts at the cartridge's own entry vector. */
+            uint32_t entry = cart[0x1c] | (uint32_t)cart[0x1d] << 8 |
+                             (uint32_t)cart[0x1e] << 16 | (uint32_t)cart[0x1f] << 24;
+            uint32_t offset = entry - 0x200000u;
+            CHECK(offset < size);
+            cart[offset] = 0x01; /* an unsupported opcode, so the guest faults */
+        }
     }
 
     retro_set_environment(environment);
@@ -149,7 +158,7 @@ int main(int argc, char **argv)
         uint32_t want = (uint32_t)expected * WITNESS_STEP;
         if (first_pixel != want)
             result = 1;
-    } else {
+    } else if (strcmp(mode, "play-a") == 0) {
         frames(3);
         held = 1u << RETRO_DEVICE_ID_JOYPAD_A;
         frames(2);
@@ -157,7 +166,11 @@ int main(int argc, char **argv)
         frames(1);
         if (first_pixel != 0xaa5500u)
             result = 1;
+    } else if (strcmp(mode, "power-off-fail") == 0) {
+        frames(3);
     }
+    /* "fault" unloads without running a frame; both failure modes exit 0 and
+       let the driver inspect the log and the file. */
     /* Exactly one unload, so the console is stored or refused once. */
     retro_deinit();
 
