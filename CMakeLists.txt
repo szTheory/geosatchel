@@ -88,22 +88,33 @@ if(BUILD_TESTING)
     set(lag6_cart "${fixture_dir}/lag6-witness.ngc")
     set(flash_lag3_cart "${fixture_dir}/flash-lag3-witness.ngc")
     set(control_active_cart "${fixture_dir}/control-active.ngc")
+    set(console_bios "${fixture_dir}/console-witness.bios")
+    set(console_cart "${fixture_dir}/console-witness.ngc")
+    set(console_foreign_bios "${fixture_dir}/console-foreign.bios")
     add_custom_command(OUTPUT "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
         "${original_rom}" "${original_cart}"
         "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}"
         "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}" "${control_active_cart}"
+        "${console_bios}" "${console_cart}" "${console_foreign_bios}"
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-fixtures.py" "${fixture_dir}"
         DEPENDS tests/make-fixtures.py VERBATIM)
     add_custom_target(gs-fixtures ALL DEPENDS "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
         "${original_rom}" "${original_cart}"
         "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}"
-        "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}" "${control_active_cart}")
+        "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}" "${control_active_cart}"
+        "${console_bios}" "${console_cart}" "${console_foreign_bios}")
     add_executable(gs-native-test tests/native.c)
     target_include_directories(gs-native-test PRIVATE src sdk/consumer)
     target_link_libraries(gs-native-test PRIVATE geosatchel)
     gs_c_target(gs-native-test)
     add_dependencies(gs-native-test gs-fixtures)
     add_test(NAME native COMMAND gs-native-test "${diag_cart}" "${flash_cart}")
+    add_executable(gs-console-witness-test tests/console-witness.c)
+    target_include_directories(gs-console-witness-test PRIVATE src sdk/consumer)
+    target_link_libraries(gs-console-witness-test PRIVATE geosatchel)
+    gs_c_target(gs-console-witness-test)
+    add_dependencies(gs-console-witness-test gs-fixtures)
+    add_test(NAME console-witness COMMAND gs-console-witness-test "${console_bios}" "${console_cart}" "${console_foreign_bios}")
     add_test(NAME diagnostic COMMAND geosatchel-diagnostic "${diag_cart}")
     add_test(NAME ci-budgets COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci-budgets.test.py"
