@@ -135,12 +135,14 @@ int main(int argc, char **argv)
     unsigned char *cart = read_cart(argv[3], GS_CART_MAX_BYTES + 1, &size);
     CHECK(cart && size >= GS_CART_BYTES);
     unsigned expected = 0;
+    uint32_t expected_pixel = 0xaa5500u;
     if (strcmp(mode, "witness") == 0) {
         CHECK(argc == 6);
         expected = (unsigned)strtoul(argv[5], NULL, 0);
     } else {
         CHECK(strcmp(mode, "play-a") == 0 || strcmp(mode, "power-off-fail") == 0 ||
-              strcmp(mode, "fault") == 0);
+              strcmp(mode, "fault") == 0 || strcmp(mode, "reset-fresh") == 0 ||
+              strcmp(mode, "reset-resumed") == 0);
         if (strcmp(mode, "fault") == 0) {
             /* The guest starts at the cartridge's own entry vector. */
             uint32_t entry = cart[0x1c] | (uint32_t)cart[0x1d] << 8 |
@@ -176,6 +178,35 @@ int main(int argc, char **argv)
             result = 1;
     } else if (strcmp(mode, "power-off-fail") == 0) {
         frames(3);
+    } else if (strcmp(mode, "reset-fresh") == 0) {
+        /* A fresh session: the value written before the reset must survive it
+           and the next frame. */
+        frames(3);
+        held = 1u << RETRO_DEVICE_ID_JOYPAD_A;
+        frames(2);
+        held = 0;
+        frames(1);
+        if (first_pixel != expected_pixel)
+            result = 1;
+        retro_reset();
+        frames(2);
+        if (first_pixel != expected_pixel)
+            result = 1;
+    } else if (strcmp(mode, "reset-resumed") == 0) {
+        /* A restored session writes a new value after launch. The reset must
+           keep that value, not revert to the launch-time console. */
+        expected_pixel = 0xbb5500u;
+        frames(2);
+        held = 1u << RETRO_DEVICE_ID_JOYPAD_B;
+        frames(2);
+        held = 0;
+        frames(1);
+        if (first_pixel != expected_pixel)
+            result = 1;
+        retro_reset();
+        frames(2);
+        if (first_pixel != expected_pixel)
+            result = 1;
     }
     /* "fault" unloads without running a frame; both failure modes exit 0 and
        let the driver inspect the log and the file. */
@@ -190,6 +221,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "witness=%u expected=%u\n",
                 (unsigned)(first_pixel / WITNESS_STEP), expected);
     else if (result)
-        fprintf(stderr, "pixel=%06x expected=%06x\n", (unsigned)first_pixel, 0xaa5500u);
+        fprintf(stderr, "pixel=%06x expected=%06x\n", (unsigned)first_pixel,
+                (unsigned)expected_pixel);
     return result;
 }

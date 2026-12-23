@@ -211,17 +211,77 @@ def backup_failure(harness, fixtures):
         shutil.rmtree(base, ignore_errors=True)
 
 
+def reset_fresh(harness, fixtures):
+    # A fresh session keeps the value written before retro_reset through the
+    # reset and the next frame; the adapter exits nonzero otherwise.
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        result = run(harness, system, save, fixtures / "console-witness.ngc",
+                     "reset-fresh")
+        assert result.returncode == 0, result
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def reset_resumed(harness, fixtures):
+    # A restored session writes a new value after launch; the reset keeps that
+    # value instead of reverting to the launch-time console.
+    cart = fixtures / "console-witness.ngc"
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        result = run(harness, system, save, cart, "play-a")
+        assert result.returncode == 0, result
+        result = run(harness, system, save, cart, "reset-resumed")
+        assert result.returncode == 0, result
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def expect_reset_mutation(harness, fixtures):
+    # The mutation restores the old reset path, so both reset proofs must fail
+    # with a pixel line naming the color the preserving reset should have shown.
+    cart = fixtures / "console-witness.ngc"
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        result = run(harness, system, save, cart, "reset-fresh")
+        assert result.returncode != 0, result
+        assert "pixel=" in result.stderr, result.stderr
+        assert "expected=aa5500" in result.stderr, result.stderr
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        result = run(harness, system, save, cart, "play-a")
+        assert result.returncode == 0, result
+        result = run(harness, system, save, cart, "reset-resumed")
+        assert result.returncode != 0, result
+        assert "pixel=" in result.stderr, result.stderr
+        assert "expected=bb5500" in result.stderr, result.stderr
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    print("console-journey: reset mutation rejected")
+
+
 def main():
-    harness, fixture_dir = sys.argv[1:]
+    args = sys.argv[1:]
+    expect_mutation = "--expect-reset-mutation" in args
+    args = [arg for arg in args if arg != "--expect-reset-mutation"]
+    harness, fixture_dir = args
     fixtures = Path(fixture_dir)
+    if expect_mutation:
+        expect_reset_mutation(harness, fixtures)
+        return
     journey(harness, fixtures)
     power_off_fail(harness, fixtures)
     guest_fault(harness, fixtures)
     foreign(harness, fixtures)
     damaged(harness, fixtures)
     backup_failure(harness, fixtures)
+    reset_fresh(harness, fixtures)
+    reset_resumed(harness, fixtures)
     print("console-journey: load, play, restore, safe power-off failures, "
-          "foreign refusal, damaged backup and failed-backup refusal passed")
+          "foreign refusal, damaged backup, failed-backup refusal and reset "
+          "preservation passed")
 
 
 if __name__ == "__main__":

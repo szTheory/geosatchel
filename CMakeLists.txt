@@ -29,6 +29,7 @@ include(GNUInstallDirs)
 # resolve it once here even when BUILD_TESTING is off.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 option(GS_TEST_VBLANK_MUTATION "Deliberately delay vblank by one tick" OFF)
+option(GS_TEST_RESET_MUTATION "Deliberately restore the launch-time console on reset" OFF)
 option(GS_BUILD_LIBFUTURO "Build the pinned diagnostic libfuturo SDK" OFF)
 option(GS_PACKAGE_TESTS "Register the real-archive package tests" OFF)
 set(GS_PACKAGE_OUT "${CMAKE_BINARY_DIR}/package" CACHE PATH "Package output directory")

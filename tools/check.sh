@@ -73,3 +73,10 @@ if ! grep -F 'm->run.trace.first_vblank == 78280' "$work/mutation.log"; then
     exit 1
 fi
 printf '%s\n' 'One-tick vblank mutation rejected by the expected assertion.'
+
+cmake -S "$root" -B "$work/reset-mutation" -DCMAKE_BUILD_TYPE=Release \
+    -DGS_TEST_RESET_MUTATION=ON -DGS_BUILD_LIBRETRO=ON -DBUILD_TESTING=ON
+cmake --build "$work/reset-mutation" --parallel --target gs-libretro-console-test
+python3 -I "$root/tests/console-journey.py" \
+    "$work/reset-mutation/adapters/libretro/gs-libretro-console-test" \
+    "$work/reset-mutation/fixtures" --expect-reset-mutation
