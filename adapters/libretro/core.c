@@ -392,7 +392,7 @@ bool retro_load_game(const struct retro_game_info *game)
             log_error("console settings unavailable", 1);
         } else {
             gs_console_read found = gs_console_load(&console_file, session.state);
-            if (found == GS_CONSOLE_REFUSED)
+            if (found == GS_CONSOLE_FOREIGN || found == GS_CONSOLE_DAMAGED)
                 log_error("saved console refused; starting from setup", GS_BAD_CONSOLE_STATE);
             session.resumed = found == GS_CONSOLE_READ;
         }

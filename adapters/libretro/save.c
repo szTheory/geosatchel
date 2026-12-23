@@ -206,6 +206,9 @@ bool gs_console_open(gs_console_file *console, const char *directory,
     return true;
 }
 
+/* Classifies in order, so a firmware mismatch is never mistaken for damage:
+   the signature identifies the file, the firmware digest says whose it is, and
+   only then is the state and its digest checked. */
 gs_console_read gs_console_load(const gs_console_file *console,
                                 uint8_t state[GS_CONSOLE_BYTES])
 {
@@ -213,7 +216,7 @@ gs_console_read gs_console_load(const gs_console_file *console,
         return GS_CONSOLE_ABSENT;
     int fd = open(console->path, O_RDONLY | O_NONBLOCK);
     if (fd < 0)
-        return errno == ENOENT ? GS_CONSOLE_ABSENT : GS_CONSOLE_REFUSED;
+        return errno == ENOENT ? GS_CONSOLE_ABSENT : GS_CONSOLE_DAMAGED;
     struct stat info;
     FILE *file = NULL;
     if (!fstat(fd, &info) && S_ISREG(info.st_mode) &&
@@ -221,18 +224,81 @@ gs_console_read gs_console_load(const gs_console_file *console,
         file = fdopen(fd, "rb");
     if (!file) {
         close(fd);
-        return GS_CONSOLE_REFUSED;
+        return GS_CONSOLE_DAMAGED;
     }
     uint8_t header[CONSOLE_HEADER], digest[DIGEST_BYTES];
-    bool valid = fread(header, 1, sizeof(header), file) == sizeof(header) &&
-                 memcmp(header, console_signature, sizeof(console_signature)) == 0 &&
-                 memcmp(header + sizeof(console_signature), console->firmware, DIGEST_BYTES) == 0 &&
-                 fread(state, 1, GS_CONSOLE_BYTES, file) == GS_CONSOLE_BYTES &&
+    gs_console_read result = GS_CONSOLE_DAMAGED;
+    if (fread(header, 1, sizeof(header), file) == sizeof(header) &&
+        memcmp(header, console_signature, sizeof(console_signature)) == 0) {
+        if (memcmp(header + sizeof(console_signature), console->firmware, DIGEST_BYTES) != 0)
+            result = GS_CONSOLE_FOREIGN;
+        else if (fread(state, 1, GS_CONSOLE_BYTES, file) == GS_CONSOLE_BYTES &&
+                 fgetc(file) == EOF && !ferror(file) &&
                  lf_sha256_bytes(state, GS_CONSOLE_BYTES, digest) &&
-                 memcmp(header + sizeof(console_signature) + DIGEST_BYTES, digest, DIGEST_BYTES) == 0;
+                 memcmp(header + sizeof(console_signature) + DIGEST_BYTES, digest,
+                        DIGEST_BYTES) == 0)
+            result = GS_CONSOLE_READ;
+    }
     if (fclose(file))
-        valid = false;
-    return valid ? GS_CONSOLE_READ : GS_CONSOLE_REFUSED;
+        result = GS_CONSOLE_DAMAGED;
+    return result;
+}
+
+/* Keeps the first copy of a console file that is about to be replaced. The
+   target is checked with lstat so a symlink is seen as a symlink, never as the
+   regular file it points at; the source is read exactly and capped at 1 MiB. */
+bool gs_console_backup(const char *path, const char *directory)
+{
+    static const char suffix[] = ".bak";
+    enum { BACKUP_LIMIT = 1 << 20 };
+    if (!path)
+        return true;
+    size_t length = strlen(path);
+    if (length > SIZE_MAX - sizeof(suffix))
+        return false;
+    char *target = malloc(length + sizeof(suffix));
+    if (!target)
+        return false;
+    memcpy(target, path, length);
+    memcpy(target + length, suffix, sizeof(suffix));
+    struct stat info;
+    if (lstat(target, &info) == 0) {
+        /* First writer wins: a regular file is kept; anything else fails. */
+        free(target);
+        return S_ISREG(info.st_mode);
+    }
+    if (errno != ENOENT) {
+        free(target);
+        return false;
+    }
+    int fd = open(path, O_RDONLY | O_NONBLOCK);
+    if (fd < 0) {
+        free(target);
+        return errno == ENOENT;
+    }
+    if (fstat(fd, &info) || !S_ISREG(info.st_mode) || info.st_size < 0 ||
+        info.st_size > BACKUP_LIMIT) {
+        close(fd);
+        free(target);
+        return false;
+    }
+    FILE *file = fdopen(fd, "rb");
+    if (!file) {
+        close(fd);
+        free(target);
+        return false;
+    }
+    size_t bytes = (size_t)info.st_size;
+    uint8_t *data = malloc(bytes ? bytes : 1);
+    bool copied = data && fread(data, 1, bytes, file) == bytes &&
+                  fgetc(file) == EOF && !ferror(file);
+    if (fclose(file))
+        copied = false;
+    if (copied)
+        copied = replace_file(target, directory, data, 0, data, bytes);
+    free(data);
+    free(target);
+    return copied;
 }
 
 bool gs_console_store(const gs_console_file *console,

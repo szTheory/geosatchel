@@ -25,7 +25,14 @@ typedef struct {
     uint8_t firmware[32];
 } gs_console_file;
 
-typedef enum { GS_CONSOLE_ABSENT, GS_CONSOLE_READ, GS_CONSOLE_REFUSED } gs_console_read;
+/* Why a saved console was not restored. A foreign file is structurally sound
+   but was written by other firmware; a damaged one failed a format check. */
+typedef enum {
+    GS_CONSOLE_ABSENT,
+    GS_CONSOLE_READ,
+    GS_CONSOLE_FOREIGN,
+    GS_CONSOLE_DAMAGED
+} gs_console_read;
 
 bool gs_console_open(gs_console_file *console, const char *directory,
                      const uint8_t *firmware, size_t bytes);
@@ -33,6 +40,11 @@ gs_console_read gs_console_load(const gs_console_file *console,
                                 uint8_t state[GS_CONSOLE_BYTES]);
 bool gs_console_store(const gs_console_file *console,
                       const uint8_t state[GS_CONSOLE_BYTES]);
+/* Copies the console file to "<path>.bak" before it may be replaced. The first
+   backup wins: an existing regular file is kept untouched, and any other entry
+   at the target (a symlink, directory or device) fails closed. A missing source
+   is success, because there is nothing to preserve. */
+bool gs_console_backup(const char *path, const char *directory);
 void gs_console_close(gs_console_file *console);
 
 #endif
