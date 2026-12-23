@@ -86,6 +86,17 @@ if(BUILD_TESTING AND UNIX)
     target_link_libraries(gs-console-file-test PRIVATE geosatchel)
     gs_c_target(gs-console-file-test)
     add_test(NAME console-file COMMAND gs-console-file-test)
+    # The console file journey runs through the real adapter in fresh
+    # processes, so save.c (POSIX only) is part of the proof.
+    add_executable(gs-libretro-console-test "${PROJECT_SOURCE_DIR}/tests/libretro-console.c")
+    target_include_directories(gs-libretro-console-test PRIVATE "${retro_include}"
+        "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
+    target_link_libraries(gs-libretro-console-test PRIVATE geosatchel-libretro)
+    gs_c_target(gs-libretro-console-test)
+    add_dependencies(gs-libretro-console-test gs-fixtures)
+    add_test(NAME console-journey COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/console-journey.py" "$<TARGET_FILE:gs-libretro-console-test>"
+        "${fixture_dir}")
     add_executable(gs-fuzz-test "${PROJECT_SOURCE_DIR}/tests/fuzz.c"
         save.c "${retro_include}/sha256.c")
     target_include_directories(gs-fuzz-test PRIVATE "${retro_include}"
