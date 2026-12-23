@@ -551,5 +551,17 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info *info, 
     (void)count;
     return false;
 }
-void *retro_get_memory_data(unsigned id) { (void)id; return NULL; }
-size_t retro_get_memory_size(unsigned id) { (void)id; return 0; }
+void *retro_get_memory_data(unsigned id)
+{
+    if (id != RETRO_MEMORY_SYSTEM_RAM)
+        return NULL;
+    return gs_machine_ram(machine, NULL);
+}
+size_t retro_get_memory_size(unsigned id)
+{
+    if (id != RETRO_MEMORY_SYSTEM_RAM)
+        return 0;
+    size_t bytes = 0;
+    (void)gs_machine_ram(machine, &bytes);
+    return bytes;
+}

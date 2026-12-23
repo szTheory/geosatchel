@@ -276,15 +276,17 @@ def reset_resumed(harness, fixtures):
 
 
 def expect_reset_mutation(harness, fixtures):
-    # The mutation restores the old reset path, so both reset proofs must fail
-    # with a pixel line naming the color the preserving reset should have shown.
+    # The mutation restores the old reset path, so both reset proofs must fail:
+    # the entry never re-runs (witness stays 2) and the backdrop is not the one
+    # a preserving reset would show.
     cart = fixtures / "console-witness.ngc"
     base, system, save = make_root(fixtures, "console-witness.bios")
     try:
         result = run(harness, system, save, cart, "reset-fresh")
         assert result.returncode != 0, result
         assert "pixel=" in result.stderr, result.stderr
-        assert "expected=aa5500" in result.stderr, result.stderr
+        assert "expected=110000" in result.stderr, result.stderr
+        assert "expected-witness=1" in result.stderr, result.stderr
     finally:
         shutil.rmtree(base, ignore_errors=True)
     base, system, save = make_root(fixtures, "console-witness.bios")

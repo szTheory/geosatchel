@@ -87,6 +87,10 @@ bool gs_flash_changed(const gs_machine *machine);
 void gs_flash_mark_saved(gs_machine *machine);
 /* Differs after any change to flash, so a host can wait for writes to settle. */
 uint32_t gs_flash_revision(const gs_machine *machine);
+/* The guest's battery-backed work RAM, borrowed until the machine is destroyed.
+   The libretro adapter exposes it as system RAM so a host can inspect or patch
+   the running console. */
+uint8_t *gs_machine_ram(gs_machine *machine, size_t *bytes);
 /* The console's battery-backed state is separate from cartridge flash. After a
    load, restore a saved console and ask for power; the firmware then starts the
    cartridge without its first-time setup. To save one, power off and serialize

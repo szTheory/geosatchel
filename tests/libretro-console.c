@@ -17,13 +17,55 @@
 
 /* One backdrop palette entry is 0x11 per witness number: 1 -> 0x110000. */
 enum { WITNESS_STEP = 0x110000 };
+/* Work RAM is guest 0x4000..0x7fff; the witness byte lives at guest 0x6f10. */
+enum { WITNESS_RAM = 0x6f10 - 0x4000 };
 static const char *system_directory, *save_directory;
 static unsigned held;
 static uint32_t first_pixel = UINT32_MAX;
 static bool faulted;
+static uint32_t expected_pixel = 0xaa5500u;
+static unsigned expected_witness = UINT_MAX, last_witness = UINT_MAX;
+static bool reported_pixel, reported_witness;
 /* "saved console refused; starting from setup", "console did not power off;
    keeping the previous settings" and "console settings write failed". */
 static unsigned markers[3];
+
+/* Records the first mismatched value so a failure names what the reset should
+   have produced, not whatever the last check happened to want. */
+static int check_pixel(uint32_t want)
+{
+    if (first_pixel == want)
+        return 0;
+    if (!reported_pixel) {
+        reported_pixel = true;
+        expected_pixel = want;
+    }
+    return 1;
+}
+
+static const uint8_t *system_ram(void)
+{
+    return retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM)
+               ? retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM)
+               : NULL;
+}
+
+/* A real reset re-runs the cartridge entry. Because the setup marker survived
+   in RAM, the entry takes its skip branch and rewrites the witness byte to 1.
+   A no-op reset leaves it at 2, and a reset that dropped RAM re-runs setup and
+   also leaves 2, so only a reset that ran and kept the memory shows 1. */
+static int check_witness(unsigned want)
+{
+    const uint8_t *ram = system_ram();
+    last_witness = ram ? ram[WITNESS_RAM] : UINT_MAX;
+    if (last_witness == want)
+        return 0;
+    if (!reported_witness) {
+        reported_witness = true;
+        expected_witness = want;
+    }
+    return 1;
+}
 
 static void log_message(enum retro_log_level level, const char *format, ...)
 {
@@ -135,7 +177,6 @@ int main(int argc, char **argv)
     unsigned char *cart = read_cart(argv[3], GS_CART_MAX_BYTES + 1, &size);
     CHECK(cart && size >= GS_CART_BYTES);
     unsigned expected = 0;
-    uint32_t expected_pixel = 0xaa5500u;
     if (strcmp(mode, "witness") == 0) {
         CHECK(argc == 6);
         expected = (unsigned)strtoul(argv[5], NULL, 0);
@@ -179,34 +220,40 @@ int main(int argc, char **argv)
     } else if (strcmp(mode, "power-off-fail") == 0) {
         frames(3);
     } else if (strcmp(mode, "reset-fresh") == 0) {
-        /* A fresh session: the value written before the reset must survive it
-           and the next frame. */
+        /* Setup writes witness 2 and leaves the sentinel at zero. A reset
+           re-runs the entry; the marker survived in RAM, so the skip branch
+           writes witness 1 and colors the backdrop 0x110000. A no-op reset
+           leaves witness 2 and 0x220000, and a reset that dropped RAM re-runs
+           setup and also leaves 0x220000. Only a reset that ran and kept the
+           memory shows witness 1. */
         frames(3);
+        result |= check_pixel(0x220000u);
+        retro_reset();
+        frames(2);
+        result |= check_pixel(0x110000u);
+        result |= check_witness(1);
+        /* A play-time sentinel written after the reset also survives to the
+           next frame and stays displayed. */
         held = 1u << RETRO_DEVICE_ID_JOYPAD_A;
         frames(2);
         held = 0;
         frames(1);
-        if (first_pixel != expected_pixel)
-            result = 1;
-        retro_reset();
-        frames(2);
-        if (first_pixel != expected_pixel)
-            result = 1;
+        result |= check_pixel(0xaa5500u);
     } else if (strcmp(mode, "reset-resumed") == 0) {
         /* A restored session writes a new value after launch. The reset must
-           keep that value, not revert to the launch-time console. */
-        expected_pixel = 0xbb5500u;
+           keep that value and re-run the entry from the restored RAM, not
+           revert to the launch-time console. The pixel proves the value
+           survived; the witness proves the entry re-ran. */
         frames(2);
         held = 1u << RETRO_DEVICE_ID_JOYPAD_B;
         frames(2);
         held = 0;
         frames(1);
-        if (first_pixel != expected_pixel)
-            result = 1;
+        result |= check_pixel(0xbb5500u);
         retro_reset();
         frames(2);
-        if (first_pixel != expected_pixel)
-            result = 1;
+        result |= check_pixel(0xbb5500u);
+        result |= check_witness(1);
     }
     /* "fault" unloads without running a frame; both failure modes exit 0 and
        let the driver inspect the log and the file. */
@@ -220,8 +267,12 @@ int main(int argc, char **argv)
     if (result && strcmp(mode, "witness") == 0)
         fprintf(stderr, "witness=%u expected=%u\n",
                 (unsigned)(first_pixel / WITNESS_STEP), expected);
-    else if (result)
+    else if (result) {
         fprintf(stderr, "pixel=%06x expected=%06x\n", (unsigned)first_pixel,
                 (unsigned)expected_pixel);
+        if (expected_witness != UINT_MAX)
+            fprintf(stderr, "witness=%u expected-witness=%u\n", last_witness,
+                    expected_witness);
+    }
     return result;
 }
