@@ -443,11 +443,22 @@ void retro_unload_game(void)
 
 void retro_reset(void)
 {
+#ifdef GS_RESET_MUTATION
+    /* The deliberate old behavior: zero RAM, then restore the launch-time
+       console. The reset proofs must fail against this build. */
     if (machine && gs_reset(machine) == GS_OK) {
         frame_failure_logged = false;
         audio_short_logged = false;
         start_console(machine);
     }
+#else
+    /* A reset keeps the play-time RAM and clock and starts the CPU at the
+       reset vector, so there is no launch-time console to restore. */
+    if (machine && gs_reset_preserving_memory(machine) == GS_OK) {
+        frame_failure_logged = false;
+        audio_short_logged = false;
+    }
+#endif
 }
 
 void retro_run(void)

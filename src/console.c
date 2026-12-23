@@ -30,6 +30,26 @@ bool gs_is_powered_off(const gs_machine *machine)
            machine->run.io[0xb8] == 0xaa && machine->run.io[0xb9] == 0xaa;
 }
 
+gs_status gs_reset_preserving_memory(gs_machine *machine)
+{
+    if (!machine)
+        return GS_INVALID_ARGUMENT;
+    if (!machine->cart_bytes)
+        return GS_NO_CART;
+    /* The battery keeps RAM and the clock while the console resets; every
+       other register, the video and the sound chip start over. */
+    uint8_t ram[0x4000];
+    uint8_t clock[7];
+    memcpy(ram, machine->run.ram, sizeof(ram));
+    memcpy(clock, machine->run.io + RTC, sizeof(clock));
+    gs_status status = gs_reset(machine);
+    if (status == GS_OK) {
+        memcpy(machine->run.ram, ram, sizeof(ram));
+        memcpy(machine->run.io + RTC, clock, sizeof(clock));
+    }
+    return status;
+}
+
 void gs_power_on(gs_machine *machine)
 {
     if (machine)

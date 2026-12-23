@@ -77,6 +77,9 @@ gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmwa
 gs_status gs_load_original_diagnostic(gs_machine *machine, const void *firmware,
                                       size_t firmware_bytes, const void *cart, size_t cart_bytes);
 gs_status gs_reset(gs_machine *machine);
+/* Resets the machine but keeps the battery-backed RAM and clock, as the
+   console's reset button does. A reset never discards play-time progress. */
+gs_status gs_reset_preserving_memory(gs_machine *machine);
 /* Flash is machine-owned. A restored image becomes the clean baseline. */
 const uint8_t *gs_flash_image(const gs_machine *machine, size_t *bytes);
 gs_status gs_flash_restore(gs_machine *machine, const void *image, size_t bytes);

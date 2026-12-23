@@ -20,6 +20,33 @@ static void frames(gs_machine *machine, unsigned count, uint32_t buttons)
         CHECK(gs_run_frame(machine, buttons, &frame) == GS_OK);
 }
 
+/* A reset keeps the battery-backed RAM and clock. The firmware skips setup
+   because the marker survives, and the play sentinel still colors the screen.
+   A plain reset is the control: it must zero the same three values. */
+static void reset_preserves_memory(const unsigned char *firmware, size_t firmware_size,
+                                   const unsigned char *cart, size_t cart_size)
+{
+    gs_machine *machine = gs_create();
+    CHECK(machine && gs_load_color(machine, firmware, firmware_size, cart, cart_size) == GS_OK);
+    frames(machine, 3, 0);
+    frames(machine, 1, GS_A);
+    CHECK(machine->run.ram[SENTINEL] == 0x5a);
+    machine->run.io[0x91] = 0x99;
+    CHECK(gs_reset_preserving_memory(machine) == GS_OK);
+    CHECK(machine->run.ram[MARKER] == 0x5a);
+    CHECK(machine->run.ram[SENTINEL] == 0x5a);
+    CHECK(machine->run.io[0x91] == 0x99);
+    frames(machine, 2, 0);
+    CHECK(machine->run.ram[WITNESS] == 0x01);
+    CHECK(memcmp(machine->run.pixels, sentinel_color, sizeof(sentinel_color)) == 0);
+    /* The mutation-by-construction control. */
+    CHECK(gs_reset(machine) == GS_OK);
+    CHECK(machine->run.ram[MARKER] == 0);
+    CHECK(machine->run.ram[SENTINEL] == 0);
+    CHECK(machine->run.io[0x91] == 0);
+    gs_destroy(machine);
+}
+
 int main(int argc, char **argv)
 {
     CHECK(argc == 4);
@@ -77,6 +104,8 @@ int main(int argc, char **argv)
     CHECK(wrong->run.ram[SENTINEL] == 0x5a);
     CHECK(gs_power_off(wrong) == GS_OK);
     CHECK(gs_is_powered_off(wrong));
+
+    reset_preserves_memory(firmware, firmware_size, cart, cart_size);
 
     gs_destroy(wrong);
     gs_destroy(control);
