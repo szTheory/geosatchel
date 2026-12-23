@@ -18,6 +18,7 @@ STATE_BYTES = 16739
 FILE_BYTES = 72 + STATE_BYTES
 POWER_OFF = "console did not power off; keeping the previous settings"
 REFUSED = "saved console refused; starting from setup"
+RESTORE_REFUSED = "saved console refused (status"
 BACKUP_FAILED = "console settings backup failed; keeping the previous settings"
 
 
@@ -182,6 +183,43 @@ def damaged(harness, fixtures):
         shutil.rmtree(base, ignore_errors=True)
 
 
+def restore_refused(harness, fixtures):
+    # A file the loader accepts as READ but gs_console_restore rejects must be
+    # preserved in .bak before the new console replaces it, never overwritten
+    # with no backup. Flip only the state version byte (file offset 72 + 4) and
+    # re-sign the state digest so the load still passes; the restore then
+    # rejects the state, which the adapter must treat as damage.
+    cart = fixtures / "console-witness.ngc"
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        console = save / CONSOLE_NAME
+        backup = save / (CONSOLE_NAME + ".bak")
+        result = run(harness, system, save, cart, "witness", "2")
+        assert result.returncode == 0, result
+        original = console.read_bytes()
+        assert len(original) == FILE_BYTES
+        tampered = bytearray(original)
+        tampered[72 + 4] ^= 0xFF
+        tampered[40:72] = hashlib.sha256(bytes(tampered[72:])).digest()
+        console.write_bytes(tampered)
+        result = run(harness, system, save, cart, "witness", "2",
+                     auto_power="disabled")
+        assert result.returncode == 0, result
+        assert count(result.stderr, RESTORE_REFUSED) == 1, result.stderr
+        assert count(result.stderr, POWER_OFF) == 0, result.stderr
+        assert backup.read_bytes() == bytes(tampered)
+        replaced = console.read_bytes()
+        assert replaced != bytes(tampered)
+        assert len(replaced) == FILE_BYTES
+        assert replaced[:8] == SIGNATURE
+        assert replaced[40:72] == hashlib.sha256(replaced[72:]).digest()
+        # The replacement is loadable, so a resumed launch skips setup.
+        result = run(harness, system, save, cart, "witness", "1")
+        assert result.returncode == 0, result
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def backup_failure(harness, fixtures):
     # When the backup cannot be written the store is refused and the previous
     # file stays byte-identical, with exactly one marker line.
@@ -276,12 +314,13 @@ def main():
     guest_fault(harness, fixtures)
     foreign(harness, fixtures)
     damaged(harness, fixtures)
+    restore_refused(harness, fixtures)
     backup_failure(harness, fixtures)
     reset_fresh(harness, fixtures)
     reset_resumed(harness, fixtures)
     print("console-journey: load, play, restore, safe power-off failures, "
-          "foreign refusal, damaged backup, failed-backup refusal and reset "
-          "preservation passed")
+          "foreign refusal, damaged backup, refused-restore backup, "
+          "failed-backup refusal and reset preservation passed")
 
 
 if __name__ == "__main__":

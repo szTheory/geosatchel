@@ -160,6 +160,10 @@ static void start_console(gs_machine *target)
     if (session.resumed &&
         gs_console_restore(target, session.state, sizeof(session.state)) != GS_OK) {
         session.resumed = false;
+        /* The loader accepted the file but its state did not restore. Treat it
+           as damaged so keep_console preserves it in .bak before any overwrite
+           rather than silently re-keying the owner's file. */
+        session.console_damaged = true;
         log_error("saved console refused", GS_BAD_CONSOLE_STATE);
     }
     gs_clock clock = {1999, 1, 1, 0, 0, 0};
