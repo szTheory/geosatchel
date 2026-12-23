@@ -82,7 +82,15 @@ static bool environment(unsigned cmd, void *value)
             return true;
         }
         if (strcmp(variable->key, "geosatchel_auto_power") == 0) {
-            variable->value = saved_console_present() ? "enabled" : "disabled";
+            /* A saved console is the only case where the adapter should
+               request the power-on NMI. A foreign or damaged file exists but
+               is refused, so the driver disables the request for those runs;
+               otherwise the pending request would undo the power-off. */
+            const char *forced = getenv("GEOSATCHEL_AUTO_POWER");
+            if (forced && *forced)
+                variable->value = strcmp(forced, "disabled") == 0 ? "disabled" : "enabled";
+            else
+                variable->value = saved_console_present() ? "enabled" : "disabled";
             return true;
         }
         return false;

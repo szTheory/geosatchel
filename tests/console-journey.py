@@ -5,6 +5,7 @@ one load and one unload per process, so every console file on disk was written
 by a real adapter unload and read by the next process.
 """
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -16,12 +17,17 @@ SIGNATURE = b"GSCF\x01\x00\x00\x00"
 STATE_BYTES = 16739
 FILE_BYTES = 72 + STATE_BYTES
 POWER_OFF = "console did not power off; keeping the previous settings"
+REFUSED = "saved console refused; starting from setup"
+BACKUP_FAILED = "console settings backup failed; keeping the previous settings"
 
 
-def run(harness, system, save, cart, *args):
+def run(harness, system, save, cart, *args, auto_power=None):
+    env = None
+    if auto_power is not None:
+        env = {**os.environ, "GEOSATCHEL_AUTO_POWER": auto_power}
     return subprocess.run(
         [harness, str(system), str(save), str(cart), *args],
-        capture_output=True, text=True)
+        capture_output=True, text=True, env=env)
 
 
 def count(stderr, marker):
@@ -106,13 +112,116 @@ def guest_fault(harness, fixtures):
         shutil.rmtree(base, ignore_errors=True)
 
 
+def foreign(harness, fixtures):
+    # A file written by other firmware is refused and never re-keyed, even
+    # though a clean quit would otherwise store whatever firmware is loaded.
+    cart = fixtures / "console-witness.ngc"
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        console = save / CONSOLE_NAME
+        backup = save / (CONSOLE_NAME + ".bak")
+        result = run(harness, system, save, cart, "witness", "2")
+        assert result.returncode == 0, result
+        original = console.read_bytes()
+        assert len(original) == FILE_BYTES
+        # The same witness firmware with one unreferenced byte changed: the
+        # digest differs but the behavior does not, so this is foreign, not
+        # damage.
+        shutil.copyfile(fixtures / "console-foreign.bios",
+                        system / "geosatchel-boot.bios")
+        result = run(harness, system, save, cart, "witness", "2",
+                     auto_power="disabled")
+        assert result.returncode == 0, result
+        assert console.read_bytes() == original
+        assert count(result.stderr, REFUSED) == 1, result.stderr
+        assert count(result.stderr, POWER_OFF) == 0, result.stderr
+        assert not backup.exists()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def damaged(harness, fixtures):
+    # A damaged console is preserved byte-for-byte in .bak before the new file
+    # replaces it, and the first backup wins on a later failure.
+    cart = fixtures / "console-witness.ngc"
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        console = save / CONSOLE_NAME
+        backup = save / (CONSOLE_NAME + ".bak")
+        result = run(harness, system, save, cart, "witness", "2")
+        assert result.returncode == 0, result
+        original = console.read_bytes()
+        assert len(original) == FILE_BYTES
+        # Flip a state-digest byte: the signature and firmware digest still
+        # match, so this is damage rather than a foreign file.
+        damaged_bytes = bytearray(original)
+        damaged_bytes[71] ^= 1
+        console.write_bytes(damaged_bytes)
+        result = run(harness, system, save, cart, "witness", "2",
+                     auto_power="disabled")
+        assert result.returncode == 0, result
+        assert count(result.stderr, POWER_OFF) == 0, result.stderr
+        assert backup.read_bytes() == bytes(damaged_bytes)
+        replaced = console.read_bytes()
+        assert len(replaced) == FILE_BYTES
+        assert replaced != bytes(damaged_bytes)
+        assert replaced[:8] == SIGNATURE
+        assert replaced[40:72] == hashlib.sha256(replaced[72:]).digest()
+        # The replacement is loadable, so a resumed launch skips setup.
+        result = run(harness, system, save, cart, "witness", "1")
+        assert result.returncode == 0, result
+        # Re-damage at a different offset: the first backup still wins.
+        redamaged = bytearray(replaced)
+        redamaged[40] ^= 1
+        console.write_bytes(redamaged)
+        result = run(harness, system, save, cart, "witness", "2",
+                     auto_power="disabled")
+        assert result.returncode == 0, result
+        assert backup.read_bytes() == bytes(damaged_bytes)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
+def backup_failure(harness, fixtures):
+    # When the backup cannot be written the store is refused and the previous
+    # file stays byte-identical, with exactly one marker line.
+    cart = fixtures / "console-witness.ngc"
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        console = save / CONSOLE_NAME
+        firmware_digest = hashlib.sha256(
+            (fixtures / "console-witness.bios").read_bytes()).digest()
+        damaged_bytes = bytearray(FILE_BYTES)
+        damaged_bytes[:8] = SIGNATURE
+        damaged_bytes[8:40] = firmware_digest
+        # The state digest stays zero, so it cannot match the all-zero state.
+        console.write_bytes(damaged_bytes)
+        mode = save.stat().st_mode
+        try:
+            save.chmod(0o555)
+            result = run(harness, system, save, cart, "witness", "2",
+                         auto_power="disabled")
+            assert result.returncode == 0, result
+            assert console.read_bytes() == bytes(damaged_bytes)
+            assert count(result.stderr, BACKUP_FAILED) == 1, result.stderr
+            assert not (save / (CONSOLE_NAME + ".bak")).exists()
+        finally:
+            save.chmod(mode & 0o7777)
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def main():
     harness, fixture_dir = sys.argv[1:]
     fixtures = Path(fixture_dir)
     journey(harness, fixtures)
     power_off_fail(harness, fixtures)
     guest_fault(harness, fixtures)
-    print("console-journey: load, play, restore, absent-file and two safe power-off failures passed")
+    foreign(harness, fixtures)
+    damaged(harness, fixtures)
+    backup_failure(harness, fixtures)
+    print("console-journey: load, play, restore, safe power-off failures, "
+          "foreign refusal, damaged backup and failed-backup refusal passed")
 
 
 if __name__ == "__main__":

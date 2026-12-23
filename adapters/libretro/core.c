@@ -38,6 +38,9 @@ enum { NO_BUTTON = 16 };
 static struct {
     bool external; /* separately supplied firmware */
     bool console_memory, auto_power, resumed;
+    /* Why the saved console was refused: a file written by other firmware, or
+       one that failed a format check. Both keep_console without re-keying it. */
+    bool console_foreign, console_damaged;
     bool fixed_clock;
     int language; /* -1 keeps what the firmware was told */
     unsigned power_id;
@@ -189,9 +192,22 @@ static void keep_console(void)
     gs_status status = gs_power_off(machine);
     if (status == GS_OK)
         status = gs_console_save(machine, state, sizeof(state));
-    if (status != GS_OK)
+    if (status != GS_OK) {
         log_error("console did not power off; keeping the previous settings", status);
-    else if (!gs_console_store(&console_file, state))
+        return;
+    }
+    /* A console written by other firmware is the owner's; never re-key it, and
+       do not log a second refusal (the load already logged once). */
+    if (session.console_foreign)
+        return;
+    /* A damaged console is preserved before its replacement is written. If it
+       cannot be preserved, refuse the store and keep what is on disk. */
+    if (session.console_damaged &&
+        !gs_console_backup(console_file.path, console_file.directory)) {
+        log_error("console settings backup failed; keeping the previous settings", 1);
+        return;
+    }
+    if (!gs_console_store(&console_file, state))
         log_error("console settings write failed", 1);
 #endif
 }
@@ -385,6 +401,8 @@ bool retro_load_game(const struct retro_game_info *game)
                        option_is("geosatchel_language", "japanese") ? GS_LANGUAGE_JAPANESE : -1;
     session.power_id = power_button();
     session.resumed = false;
+    session.console_foreign = false;
+    session.console_damaged = false;
 #ifdef GS_RETRO_PERSISTENCE
     gs_console_close(&console_file);
     if (raw && session.console_memory) {
@@ -392,8 +410,13 @@ bool retro_load_game(const struct retro_game_info *game)
             log_error("console settings unavailable", 1);
         } else {
             gs_console_read found = gs_console_load(&console_file, session.state);
-            if (found == GS_CONSOLE_FOREIGN || found == GS_CONSOLE_DAMAGED)
+            if (found == GS_CONSOLE_FOREIGN) {
+                session.console_foreign = true;
                 log_error("saved console refused; starting from setup", GS_BAD_CONSOLE_STATE);
+            } else if (found == GS_CONSOLE_DAMAGED) {
+                session.console_damaged = true;
+                log_error("saved console refused; starting from setup", GS_BAD_CONSOLE_STATE);
+            }
             session.resumed = found == GS_CONSOLE_READ;
         }
     }
