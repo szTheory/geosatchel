@@ -239,7 +239,9 @@ gs_console_read gs_console_load(const gs_console_file *console,
                         DIGEST_BYTES) == 0)
             result = GS_CONSOLE_READ;
     }
-    if (fclose(file))
+    /* A close error cannot make a foreign file ours: that verdict comes from the
+       header, not from a complete read. A close error on our own file is damage. */
+    if (fclose(file) && result != GS_CONSOLE_FOREIGN)
         result = GS_CONSOLE_DAMAGED;
     return result;
 }
