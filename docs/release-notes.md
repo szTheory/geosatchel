@@ -4,6 +4,12 @@ These notes cover the geosatchel libretro packages published for this release.
 The archive names are version-free, so `releases/latest/download/<name>` stays
 stable across releases.
 
+## What's new in this release
+
+- **Your console settings are kept when you quit.** A pending power-on can no
+  longer undo a clean quit, so the console settings are saved and the next
+  launch resumes with them.
+
 ## Platform limits
 
 - **Linux x86_64** — built on Ubuntu 22.04 and requires glibc 2.35 or newer.
