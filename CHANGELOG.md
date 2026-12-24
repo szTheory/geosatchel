@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.0](https://github.com/szTheory/geosatchel/compare/v0.22.0...v0.23.0) (2026-12-24)
+
+
+### Features
+
+* keep your console settings safe when you quit a game ([e9ddb8e](https://github.com/szTheory/geosatchel/commit/e9ddb8e58b96986487ac96dc5af49b1758777de7))
+* keep your console settings safe when you quit a game ([084a6b0](https://github.com/szTheory/geosatchel/commit/084a6b0f24e9da27a8995789ca34814410c0a543))
+
 ## [0.22.0](https://github.com/szTheory/geosatchel/compare/v0.21.0...v0.22.0) (2026-12-21)
 
 
