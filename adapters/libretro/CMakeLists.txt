@@ -107,6 +107,12 @@ if(BUILD_TESTING AND UNIX)
     add_test(NAME console-journey COMMAND Python3::Interpreter
         "${PROJECT_SOURCE_DIR}/tests/console-journey.py" "$<TARGET_FILE:gs-libretro-console-test>"
         "${fixture_dir}")
+    # The response probe hashes frames with the pinned SHA-256 (UNIX only), so
+    # this proof runs only where the probe carries response mode.
+    add_test(NAME probe-response COMMAND Python3::Interpreter
+        "${PROJECT_SOURCE_DIR}/tests/probe-response.test.py" "$<TARGET_FILE:gs-libretro-probe>"
+        "${fixture_dir}" "${console_bios}" "${console_foreign_bios}" "${console_cart}"
+        "${lag6_cart}" "${boot_rom}")
     add_executable(gs-fuzz-test "${PROJECT_SOURCE_DIR}/tests/fuzz.c"
         save.c "${retro_include}/sha256.c")
     target_include_directories(gs-fuzz-test PRIVATE "${retro_include}"

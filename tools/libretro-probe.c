@@ -50,6 +50,11 @@ static uint8_t *digest_target;
 static const char *staged_firmware_path;
 static char *staged_firmware_dir;
 static uint8_t staged_digest[32];
+/* The adapter's refusal, captured from its log, and the pre-launch mismatch
+   between a console file's embedded firmware digest and the staged firmware. */
+static const char *adapter_refusal; /* "foreign" or "damaged" */
+static bool console_file_present;
+static bool firmware_mismatch;
 
 struct response_options {
     const char *firmware;
@@ -66,10 +71,21 @@ static void log_message(enum retro_log_level level, const char *format, ...)
 {
     if (level < RETRO_LOG_WARN)
         return;
+    char line[512];
     va_list args;
     va_start(args, format);
-    vprintf(format, args);
+    vsnprintf(line, sizeof(line), format, args);
     va_end(args);
+    fputs(line, stdout);
+#ifdef GS_PROBE_RESPONSE
+    /* The adapter logs one refusal at load. A message that starts the guest
+       from setup is a file written by other firmware; a refusal without that
+       suffix is a state the restore rejected. */
+    if (strstr(line, "starting from setup"))
+        adapter_refusal = "foreign";
+    else if (strstr(line, "saved console refused"))
+        adapter_refusal = "damaged";
+#endif
 }
 
 /* GS_PROBE_VARIABLES overrides these. Runs stay deterministic by default: a
@@ -92,8 +108,17 @@ static const char *variable(const char *key)
     }
     if (!strcmp(key, "geosatchel_clock"))
         return "fixed";
-    if (!strcmp(key, "geosatchel_console_memory"))
+    if (!strcmp(key, "geosatchel_console_memory")) {
+#ifdef GS_PROBE_RESPONSE
+        /* --firmware turns console memory on only when a console file exists,
+           so a mismatch is refused at runtime while a fresh authored-fixture
+           run keeps the deterministic disabled default. GS_PROBE_VARIABLES
+           still wins because it is read above. */
+        if (staged_firmware_path && console_file_present)
+            return "enabled";
+#endif
         return "disabled";
+    }
     if (!strcmp(key, "geosatchel_auto_power") && getenv("GS_PROBE_POWER_AT"))
         return "disabled";
     return NULL;
@@ -448,6 +473,69 @@ static void cleanup_firmware(void)
     }
 }
 
+/* The console file is an 8-byte signature, the 32-byte firmware digest and the
+   32-byte state digest (adapters/libretro/save.c). Comparing bytes 8..40 with
+   sha256(--firmware) names a mismatch before the adapter refuses the file. */
+static void precheck_console(void)
+{
+    console_file_present = false;
+    firmware_mismatch = false;
+    if (!staged_firmware_path || !save_directory || !save_directory[0])
+        return;
+    char path[4096];
+    int length = snprintf(path, sizeof(path), "%s/geosatchel-console.gsc", save_directory);
+    if (length < 0 || (size_t)length >= sizeof(path))
+        return;
+    FILE *file = fopen(path, "rb");
+    if (!file)
+        return;
+    uint8_t header[72];
+    bool read = fread(header, 1, sizeof(header), file) == sizeof(header);
+    fclose(file);
+    console_file_present = true;
+    if (read && memcmp(header + 8, staged_digest, 32) != 0)
+        firmware_mismatch = true;
+}
+
+/* Fixed cause enum with the plan's precedence: a named mismatch, then the
+   adapter's refusal, then why --require-measured could not prove a response. */
+static const char *case_cause(bool measured, const struct response_options *options)
+{
+    if (firmware_mismatch)
+        return "firmware-mismatch";
+    if (adapter_refusal)
+        return strcmp(adapter_refusal, "foreign") == 0 ? "refused-foreign" : "refused-damaged";
+    if (options->require_measured && !measured)
+        return console_file_present ? "unmeasured" : "absent";
+    return NULL;
+}
+
+static void report_unmeasured(const int *found, const struct response_options *options)
+{
+    unsigned b_n = options->button_count, o_n = options->offsets;
+    bool pair = options->ahead_count >= 2;
+    int spread = pair ? (int)options->ahead[1] - (int)options->ahead[0] : 0;
+    for (unsigned b = 0; b < b_n; ++b) {
+        bool any = false;
+        for (unsigned o = 0; o < o_n; ++o) {
+            int first = found[((size_t)0 * b_n + b) * o_n + o];
+            if (first < 0)
+                continue;
+            any = true;
+            if (!pair)
+                continue;
+            int second = found[((size_t)1 * b_n + b) * o_n + o];
+            if (second < 0 || first - second != spread)
+                fprintf(stderr, "probe-response: %s offset %u found%u=%d found%u=%d, "
+                        "expected a %d-frame shift.\n", buttons[options->buttons[b]].name,
+                        o, options->ahead[0], first, options->ahead[1], second, spread);
+        }
+        if (!any)
+            fprintf(stderr, "probe-response: %s found%u=null, no response measured.\n",
+                    buttons[options->buttons[b]].name, options->ahead[0]);
+    }
+}
+
 /* One displayed frame with the run-ahead step from tests/libretro-runahead.c:
    run the real frame, save, run N speculative frames with the same input, and
    restore. The last speculative picture is the one the player sees, and its
@@ -610,13 +698,28 @@ static int response_case(const unsigned char *cart, size_t size,
         }
     }
 
+    bool measured = measured_ok(found, options);
+    const char *cause = case_cause(measured, options);
     printf("calls=%u null_video=%u nonblank_video=%u audio_callbacks=%u nonzero_audio_callbacks=%u\n",
            span, null_video, nonblank_video, audio_callbacks, nonzero_audio);
-    printf("{\"cause\":null,\"adapter_refusal\":null,\"idle_distinct\":%u,\"measured\":%s",
-           idle_distinct, measured_ok(found, options) ? "true" : "false");
+    printf("{\"cause\":");
+    if (cause)
+        printf("\"%s\"", cause);
+    else
+        fputs("null", stdout);
+    printf(",\"adapter_refusal\":");
+    if (adapter_refusal)
+        printf("\"%s\"", adapter_refusal);
+    else
+        fputs("null", stdout);
+    printf(",\"idle_distinct\":%u,\"measured\":%s", idle_distinct, measured ? "true" : "false");
     for (unsigned a = 0; a < options->ahead_count; ++a)
         print_found(found, options, a, options->ahead[a]);
     puts("}");
+    if (options->require_measured && !measured) {
+        report_unmeasured(found, options);
+        result = 1;
+    }
 
 done:
     free(idle);
@@ -723,6 +826,7 @@ int main(int argc, char **argv)
             return 2;
         system_directory = staged_firmware_dir;
     }
+    precheck_console();
     response_mode = options.button_count > 0;
 #endif
     if (option || power || script || response_mode)
@@ -737,6 +841,9 @@ int main(int argc, char **argv)
         unsigned char *cart = read_cart(argv[i], GS_CART_MAX_BYTES + 1, &size);
         case_number = (unsigned)(i - first);
         printf("case=%u\n", case_number);
+#ifdef GS_PROBE_RESPONSE
+        adapter_refusal = NULL;
+#endif
         if (!cart) {
             puts("cartridge could not be read");
             result = 1;
