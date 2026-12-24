@@ -40,6 +40,13 @@ if(BUILD_TESTING)
         "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
     target_link_libraries(gs-libretro-probe PRIVATE geosatchel-libretro)
     gs_c_target(gs-libretro-probe)
+    if(UNIX)
+        # Response mode hashes each displayed frame with the pinned libfuturo
+        # SHA-256. The core hides its copy of the symbol, so the source is
+        # compiled into the probe; non-UNIX builds keep the positional probe.
+        target_sources(gs-libretro-probe PRIVATE "${retro_include}/sha256.c")
+        target_compile_definitions(gs-libretro-probe PRIVATE GS_PROBE_RESPONSE)
+    endif()
     add_executable(gs-libretro-test "${PROJECT_SOURCE_DIR}/tests/libretro.c")
     target_include_directories(gs-libretro-test PRIVATE "${retro_include}" "${PROJECT_SOURCE_DIR}/sdk/consumer")
     target_link_libraries(gs-libretro-test PRIVATE geosatchel-libretro)
