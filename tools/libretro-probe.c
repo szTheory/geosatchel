@@ -139,8 +139,11 @@ static const char *staged_firmware_path;
 static char *staged_firmware_dir;
 static uint8_t staged_digest[32];
 /* The adapter's refusal, captured from its log, and the pre-launch mismatch
-   between a console file's embedded firmware digest and the staged firmware. */
-static const char *adapter_refusal; /* "foreign" or "damaged" */
+   between a console file's embedded firmware digest and the staged firmware.
+   The pre-launch precheck classifies the file the same way gs_console_load
+   does; the log is only a fallback when the file cannot be read. */
+static const char *adapter_refusal;     /* "foreign" or "damaged" */
+static const char *precheck_refusal;    /* classification of the console file */
 static bool console_file_present;
 static bool firmware_mismatch;
 
@@ -167,13 +170,15 @@ static void log_message(enum retro_log_level level, const char *format, ...)
     va_end(args);
     fputs(line, stdout);
 #ifdef GS_PROBE_RESPONSE
-    /* The adapter logs one refusal at load. A message that starts the guest
-       from setup is a file written by other firmware; a refusal without that
-       suffix is a state the restore rejected. */
-    if (strstr(line, "starting from setup"))
-        adapter_refusal = "foreign";
-    else if (strstr(line, "saved console refused"))
-        adapter_refusal = "damaged";
+    /* The precheck names the refusal from the file itself; the adapter's log is
+       only consulted when the file could not be read, because its load-time
+       messages cannot tell a foreign console from a damaged one. */
+    if (!precheck_refusal) {
+        if (strstr(line, "starting from setup"))
+            adapter_refusal = "foreign";
+        else if (strstr(line, "saved console refused"))
+            adapter_refusal = "damaged";
+    }
 #endif
 }
 
@@ -564,13 +569,19 @@ static void cleanup_firmware(void)
     }
 }
 
-/* The console file is an 8-byte signature, the 32-byte firmware digest and the
-   32-byte state digest (adapters/libretro/save.c). Comparing bytes 8..40 with
-   sha256(--firmware) names a mismatch before the adapter refuses the file. */
+/* The console file is an 8-byte signature, the 32-byte firmware digest, the
+   32-byte state digest and the state itself (adapters/libretro/save.c).
+   Classify it in the same order as gs_console_load: the size and signature
+   identify the file, the firmware digest says whose it is, and the state digest
+   proves the payload. A size, signature or state-digest failure is damage; a
+   signature-valid file written by other firmware is foreign. */
 static void precheck_console(void)
 {
+    enum { SIGNATURE_BYTES = 8, DIGEST_BYTES = 32, HEADER_BYTES = SIGNATURE_BYTES + 2 * DIGEST_BYTES };
+    static const uint8_t signature[SIGNATURE_BYTES] = {'G', 'S', 'C', 'F', 1};
     console_file_present = false;
     firmware_mismatch = false;
+    precheck_refusal = NULL;
     if (!staged_firmware_path || !save_directory || !save_directory[0])
         return;
     char path[4096];
@@ -580,12 +591,30 @@ static void precheck_console(void)
     FILE *file = fopen(path, "rb");
     if (!file)
         return;
-    uint8_t header[72];
-    bool read = fread(header, 1, sizeof(header), file) == sizeof(header);
-    fclose(file);
     console_file_present = true;
-    if (read && memcmp(header + 8, staged_digest, 32) != 0)
+    size_t expected = (size_t)HEADER_BYTES + GS_CONSOLE_BYTES;
+    uint8_t *bytes = malloc(expected + 1);
+    if (!bytes) {
+        fclose(file);
+        return;
+    }
+    size_t size = fread(bytes, 1, expected + 1, file);
+    bool failed = ferror(file);
+    fclose(file);
+    if (failed || size != expected) {
+        precheck_refusal = "damaged";
+    } else if (memcmp(bytes, signature, sizeof(signature)) != 0) {
+        precheck_refusal = "damaged";
+    } else if (memcmp(bytes + SIGNATURE_BYTES, staged_digest, DIGEST_BYTES) != 0) {
         firmware_mismatch = true;
+        precheck_refusal = "foreign";
+    } else {
+        uint8_t digest[DIGEST_BYTES];
+        if (!lf_sha256_bytes(bytes + HEADER_BYTES, GS_CONSOLE_BYTES, digest) ||
+            memcmp(bytes + SIGNATURE_BYTES + DIGEST_BYTES, digest, DIGEST_BYTES) != 0)
+            precheck_refusal = "damaged";
+    }
+    free(bytes);
 }
 
 /* Fixed cause enum with the plan's precedence: a named mismatch, then the
@@ -941,7 +970,10 @@ int main(int argc, char **argv)
         case_number = (unsigned)(i - first);
         printf("case=%u\n", case_number);
 #ifdef GS_PROBE_RESPONSE
-        adapter_refusal = NULL;
+        /* Start each case from the precheck's classification; the log fallback
+           in log_message may refine it only when the precheck could not read
+           the file. */
+        adapter_refusal = precheck_refusal;
 #endif
         if (!cart) {
             puts("cartridge could not be read");

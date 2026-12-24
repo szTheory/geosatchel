@@ -74,11 +74,58 @@ def firmware_mismatch(probe, fixtures, witness_bios, foreign_bios, cart):
         assert case["adapter_refusal"] == "foreign", case
 
 
+def seed_console(probe, fixtures, bios, cart, save):
+    """A positional run writes a valid console file into save."""
+    done = probe_run(probe, ["--firmware", str(bios), str(fixtures), str(cart)],
+                     clean_env(GS_PROBE_SAVE_DIRECTORY=save,
+                               GS_PROBE_VARIABLES="geosatchel_console_memory=enabled,"
+                                                  "geosatchel_auto_power=disabled"))
+    assert done.returncode == 0, (
+        f"console write exited {done.returncode}\n{done.stdout}\n{done.stderr}")
+    console = Path(save) / "geosatchel-console.gsc"
+    assert console.is_file(), (
+        f"the witness run did not write a console file:\n{done.stdout}\n{done.stderr}")
+    return console
+
+
+def flip(console, offset):
+    data = bytearray(console.read_bytes())
+    data[offset] ^= 0xFF
+    console.write_bytes(data)
+
+
+def response_case(probe, fixtures, bios, cart, save):
+    return probe_run(probe, ["--firmware", str(bios), "--buttons", "a",
+                             str(fixtures), str(cart)],
+                     clean_env(GS_PROBE_SAVE_DIRECTORY=save,
+                               GS_PROBE_VARIABLES="geosatchel_auto_power=disabled"))
+
+
+def refusal_classes(probe, fixtures, bios, cart):
+    """The adapter logs one message for both refusals; the probe must classify.
+
+    A flipped signature byte is damage, and a flipped firmware-digest byte
+    leaves the signature valid so the file belongs to other firmware.
+    """
+    with tempfile.TemporaryDirectory(prefix="geosatchel-probe-damaged-") as save:
+        flip(seed_console(probe, fixtures, bios, cart, save), 0)
+        case = parse_case(response_case(probe, fixtures, bios, cart, save))
+        assert case["adapter_refusal"] == "damaged", case
+        assert case["cause"] == "refused-damaged", case
+    with tempfile.TemporaryDirectory(prefix="geosatchel-probe-foreign-") as save:
+        flip(seed_console(probe, fixtures, bios, cart, save), 8)
+        case = parse_case(response_case(probe, fixtures, bios, cart, save))
+        assert case["adapter_refusal"] == "foreign", case
+        assert case["cause"] == "firmware-mismatch", case
+
+
 def main(probe, fixture_dir, witness_bios, foreign_bios, cart, lag6_cart, boot):
     fixtures = Path(fixture_dir)
     lag6_shift(probe, fixtures, Path(lag6_cart), Path(boot))
     firmware_mismatch(probe, fixtures, Path(witness_bios), Path(foreign_bios), Path(cart))
-    print("probe-response: lag6 6-to-4 shift and the firmware-mismatch cause passed")
+    refusal_classes(probe, fixtures, Path(witness_bios), Path(cart))
+    print("probe-response: lag6 6-to-4 shift, the firmware-mismatch cause and the "
+          "damaged/foreign refusals passed")
 
 
 if __name__ == "__main__":
