@@ -197,8 +197,8 @@ so setup does not run again.
 
 ### Console settings
 
-With separately loaded firmware the console keeps its settings and clock
-across cartridges, apart from cartridge saves. On quit the core switches the
+With separately loaded firmware the console keeps its settings across
+cartridges, apart from cartridge saves. On quit the core switches the
 console off, as an owner would, and writes `geosatchel-console.gsc` to the
 save directory. The next launch restores it and switches it on, so the
 firmware skips first-time setup. Every cartridge that shares a save directory
@@ -207,6 +207,16 @@ it and replaced atomically; a file that fails those checks is left alone and
 the console starts from setup. It is not rewritten if the console cannot
 power off, for instance after a guest fault. Deleting it, or disabling
 `geosatchel_console_memory`, returns to setup.
+
+The clock is not kept. At every launch the core sets the guest clock to the
+host's local time, or to 1999-01-01 00:00 when `geosatchel_clock` is `fixed`.
+The saved console's clock is restored first and then replaced, so the guest
+always starts at the host's time rather than the time it was switched off.
+
+libfuturo has no host clock. A package load starts the console at
+1999-01-01 00:00. A media import restores the saved console,
+including its clock, and switches it on, so an imported console keeps the
+time it was switched off with.
 
 The harness exercises the authored
 cartridge through the shared ABI. Stock firmware and retail cartridges

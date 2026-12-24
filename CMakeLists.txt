@@ -138,6 +138,9 @@ if(BUILD_TESTING)
     add_test(NAME ci-gate COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci-gate.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME diagnostic-doc COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostic-doc.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/docs/diagnostic.md")
     add_test(NAME release-automation COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-automation.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}")
