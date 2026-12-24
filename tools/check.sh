@@ -80,3 +80,14 @@ cmake --build "$work/reset-mutation" --parallel --target gs-libretro-console-tes
 python3 -I "$root/tests/console-journey.py" \
     "$work/reset-mutation/adapters/libretro/gs-libretro-console-test" \
     "$work/reset-mutation/fixtures" --expect-reset-mutation
+
+cp "$root/docs/diagnostic.md" "$work/diagnostic-retired.md"
+printf '\nWith separately loaded firmware the console keeps its settings and clock\nacross cartridges.\n' \
+    >> "$work/diagnostic-retired.md"
+if python3 -I "$root/tests/diagnostic-doc.test.py" "$work/diagnostic-retired.md" \
+        > "$work/doc-mutation.log" 2>&1; then
+    printf '%s\n' 'The retired clock claim mutation unexpectedly passed.' >&2
+    exit 1
+fi
+grep -F 'retired clock claim' "$work/doc-mutation.log"
+printf '%s\n' 'Retired clock claim rejected by the documentation test.'
