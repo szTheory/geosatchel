@@ -18,6 +18,7 @@
 #include <string.h>
 #ifdef GS_PROBE_RESPONSE
 #include "sha256.h"
+#include <dirent.h>
 #include <dlfcn.h>
 #include <unistd.h>
 #endif
@@ -138,6 +139,9 @@ static uint8_t *digest_target;
 static const char *staged_firmware_path;
 static char *staged_firmware_dir;
 static uint8_t staged_digest[32];
+/* Response mode points the adapter at this private copy of the save directory
+   so the caller's directory is never written. */
+static char *scratch_save_dir;
 /* The adapter's refusal, captured from its log, and the pre-launch mismatch
    between a console file's embedded firmware digest and the staged firmware.
    The pre-launch precheck classifies the file the same way gs_console_load
@@ -569,6 +573,88 @@ static void cleanup_firmware(void)
     }
 }
 
+/* Removes every file the adapter wrote into the private save directory, then
+   the directory itself. Safe to call on any exit path. */
+static void cleanup_save_directory(void)
+{
+    if (!scratch_save_dir)
+        return;
+    DIR *directory = opendir(scratch_save_dir);
+    if (directory) {
+        struct dirent *entry;
+        while ((entry = readdir(directory))) {
+            if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, ".."))
+                continue;
+            char path[4096];
+            int length = snprintf(path, sizeof(path), "%s/%s", scratch_save_dir, entry->d_name);
+            if (length > 0 && (size_t)length < sizeof(path))
+                remove(path);
+        }
+        closedir(directory);
+    }
+    rmdir(scratch_save_dir);
+    free(scratch_save_dir);
+    scratch_save_dir = NULL;
+}
+
+/* Response mode must not write the caller's save directory: the adapter
+   rewrites the console file on every unload and backs up a damaged one first.
+   Copy any existing console file into a private temp directory and point the
+   adapter there. The copy is what the precheck and the run both see. */
+static bool stage_save_directory(void)
+{
+    if (!response_mode)
+        return true;
+    const char *root = getenv("TMPDIR");
+    char template[4096];
+    int length = snprintf(template, sizeof(template), "%s/geosatchel-probe-save-XXXXXX",
+                          root && root[0] ? root : "/tmp");
+    if (length < 0 || (size_t)length >= sizeof(template) || !mkdtemp(template)) {
+        fputs("response mode could not create a save directory.\n", stderr);
+        return false;
+    }
+    scratch_save_dir = strdup(template);
+    if (!scratch_save_dir) {
+        rmdir(template);
+        return false;
+    }
+    if (save_directory && save_directory[0]) {
+        char source[4096], target[4096];
+        int from = snprintf(source, sizeof(source), "%s/geosatchel-console.gsc", save_directory);
+        int to = snprintf(target, sizeof(target), "%s/geosatchel-console.gsc", scratch_save_dir);
+        if (from < 0 || (size_t)from >= sizeof(source) ||
+            to < 0 || (size_t)to >= sizeof(target)) {
+            cleanup_save_directory();
+            fputs("response mode save path is too long.\n", stderr);
+            return false;
+        }
+        FILE *in = fopen(source, "rb");
+        if (in) {
+            FILE *out = fopen(target, "wbx");
+            bool copied = out != NULL;
+            if (out) {
+                uint8_t buffer[4096];
+                size_t bytes;
+                while (copied && (bytes = fread(buffer, 1, sizeof(buffer), in)) > 0)
+                    copied = fwrite(buffer, 1, bytes, out) == bytes;
+                if (ferror(in))
+                    copied = false;
+                if (fclose(out))
+                    copied = false;
+            }
+            if (fclose(in))
+                copied = false;
+            if (!copied) {
+                cleanup_save_directory();
+                fputs("response mode could not copy the console file.\n", stderr);
+                return false;
+            }
+        }
+    }
+    save_directory = scratch_save_dir;
+    return true;
+}
+
 /* The console file is an 8-byte signature, the 32-byte firmware digest, the
    32-byte state digest and the state itself (adapters/libretro/save.c).
    Classify it in the same order as gs_console_load: the size and signature
@@ -949,13 +1035,19 @@ int main(int argc, char **argv)
     if (script)
         printf("input=%s\n", script);
 #ifdef GS_PROBE_RESPONSE
+    response_mode = options.button_count > 0;
     if (options.firmware) {
         if (!stage_firmware(options.firmware))
             return 2;
         system_directory = staged_firmware_dir;
     }
+    /* Response mode runs against a private save directory so the caller's is
+       never written; stage it before the precheck reads the console file. */
+    if (!stage_save_directory()) {
+        cleanup_firmware();
+        return 2;
+    }
     precheck_console();
-    response_mode = options.button_count > 0;
 #endif
     if (option || power || script || response_mode)
         api.set_input_state(input);
@@ -1013,6 +1105,7 @@ int main(int argc, char **argv)
     if (audio_file && fclose(audio_file))
         result = 1;
 #ifdef GS_PROBE_RESPONSE
+    cleanup_save_directory();
     cleanup_firmware();
     if (core_handle)
         dlclose(core_handle);
