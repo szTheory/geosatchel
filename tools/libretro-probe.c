@@ -765,7 +765,12 @@ static int response_case(const unsigned char *cart, size_t size,
             goto done;
         }
         if (a == 0)
-            idle_distinct = distinct_digests(idle, span);
+            /* idle_distinct describes the idle reference a press is measured
+               against: the WINDOW frames from start. It is independent of the
+               offset count, and it excludes the boot frames before start, so a
+               static setup screen reads 1 rather than the number of boot
+               pictures. */
+            idle_distinct = distinct_digests(idle + (size_t)options->start * 32, WINDOW);
         for (unsigned b = 0; b < b_n; ++b) {
             unsigned mask = 1u << buttons[options->buttons[b]].id;
             for (unsigned o = 0; o < o_n; ++o) {
