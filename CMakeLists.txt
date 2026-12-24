@@ -164,6 +164,15 @@ if(BUILD_TESTING)
         add_test(NAME release-preflight COMMAND Python3::Interpreter
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-preflight.test.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/release-preflight.sh")
+        # The commit-type gate drives throwaway git repositories, and the
+        # recovery record is a POSIX shell sequence, so neither is registered
+        # on Windows.
+        add_test(NAME release-commits COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-commits.test.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/release-commits.py")
+        add_test(NAME release-recovery-doc COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-recovery-doc.test.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/maintainer-workflow.md")
         # The installer is POSIX sh, so it is never registered on Windows.
         add_test(NAME install COMMAND Python3::Interpreter
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/install.test.py"
