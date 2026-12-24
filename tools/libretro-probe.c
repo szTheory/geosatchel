@@ -851,6 +851,10 @@ static void print_found(const int *found, const struct response_options *options
 static int response_case(const unsigned char *cart, size_t size,
                          const struct response_options *options)
 {
+    /* Never leave a pointer into a freed buffer live across calls: a video
+       callback after this returns (a later load_game or deinit, reachable via
+       --core) would write into the heap the buffers used to occupy. */
+    digest_target = NULL;
     unsigned span = options->start + options->offsets + WINDOW;
     if (span > MAX_CALLS) {
         fprintf(stderr, "probe: response window %u exceeds %d calls.\n", span, MAX_CALLS);
@@ -933,6 +937,9 @@ static int response_case(const unsigned char *cart, size_t size,
     }
 
 done:
+    /* The buffers are about to be freed; suppress any callback that would
+       write through the now-dangling target. */
+    digest_target = NULL;
     free(idle);
     free(got);
     free(found);
