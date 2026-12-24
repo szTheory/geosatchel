@@ -81,6 +81,14 @@ python3 -I "$root/tests/console-journey.py" \
     "$work/reset-mutation/adapters/libretro/gs-libretro-console-test" \
     "$work/reset-mutation/fixtures" --expect-reset-mutation
 
+cmake -S "$root" -B "$work/power-on-mutation" -DCMAKE_BUILD_TYPE=Release \
+    -DGS_TEST_POWER_ON_MUTATION=ON -DGS_BUILD_LIBRETRO=ON -DBUILD_TESTING=ON
+cmake --build "$work/power-on-mutation" --parallel --target gs-libretro-console-test
+python3 -I "$root/tests/console-journey.py" \
+    "$work/power-on-mutation/adapters/libretro/gs-libretro-console-test" \
+    "$work/power-on-mutation/fixtures" --expect-power-on-mutation
+printf '%s\n' 'Pending power-on mutation rejected by the inverted Phase 43 case.'
+
 cp "$root/docs/diagnostic.md" "$work/diagnostic-retired.md"
 printf '\nWith separately loaded firmware the console keeps its settings and clock\nacross cartridges.\n' \
     >> "$work/diagnostic-retired.md"

@@ -321,14 +321,35 @@ def expect_reset_mutation(harness, fixtures):
     print("console-journey: reset mutation rejected")
 
 
+def expect_power_on_mutation(harness, fixtures):
+    # The mutation keeps the pending power-on request, so the same run must
+    # reproduce the pre-fix defect: exactly one power-off line and no console
+    # file. If the fixed behaviour appears here the mutation asserts nothing.
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        result = run(harness, system, save, fixtures / "console-witness.ngc",
+                     "witness", "2", auto_power="enabled")
+        assert result.returncode == 0, result
+        assert count(result.stderr, POWER_OFF) == 1, result.stderr
+        assert not (save / CONSOLE_NAME).exists()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+    print("console-journey: pending power-on mutation rejected")
+
+
 def main():
     args = sys.argv[1:]
     expect_mutation = "--expect-reset-mutation" in args
     args = [arg for arg in args if arg != "--expect-reset-mutation"]
+    expect_power_mutation = "--expect-power-on-mutation" in args
+    args = [arg for arg in args if arg != "--expect-power-on-mutation"]
     harness, fixture_dir = args
     fixtures = Path(fixture_dir)
     if expect_mutation:
         expect_reset_mutation(harness, fixtures)
+        return
+    if expect_power_mutation:
+        expect_power_on_mutation(harness, fixtures)
         return
     journey(harness, fixtures)
     power_off_fail(harness, fixtures)
