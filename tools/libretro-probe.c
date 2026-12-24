@@ -18,10 +18,98 @@
 #include <string.h>
 #ifdef GS_PROBE_RESPONSE
 #include "sha256.h"
+#include <dlfcn.h>
 #include <unistd.h>
 #endif
 
 enum { DEFAULT_CALLS = 180, MAX_CALLS = 36000, WINDOW = 40, MAX_AHEADS = 8, MAX_BUTTONS = 16 };
+
+/* Every libretro entry point goes through this table. It is filled from the
+   linked symbols by default and, when --core names a published archive, from
+   that archive's exports, so the response mode and the positional path work
+   against either core. */
+struct retro_api {
+    unsigned (*api_version)(void);
+    void (*set_environment)(retro_environment_t);
+    void (*set_video_refresh)(retro_video_refresh_t);
+    void (*set_audio_sample_batch)(retro_audio_sample_batch_t);
+    void (*set_input_state)(retro_input_state_t);
+    void (*init)(void);
+    void (*deinit)(void);
+    bool (*load_game)(const struct retro_game_info *);
+    void (*unload_game)(void);
+    void (*run)(void);
+    size_t (*serialize_size)(void);
+    bool (*serialize)(void *, size_t);
+    bool (*unserialize)(const void *, size_t);
+};
+static struct retro_api api;
+#ifdef GS_PROBE_RESPONSE
+static void *core_handle;
+#endif
+
+static void api_linked(void)
+{
+    api.api_version = retro_api_version;
+    api.set_environment = retro_set_environment;
+    api.set_video_refresh = retro_set_video_refresh;
+    api.set_audio_sample_batch = retro_set_audio_sample_batch;
+    api.set_input_state = retro_set_input_state;
+    api.init = retro_init;
+    api.deinit = retro_deinit;
+    api.load_game = retro_load_game;
+    api.unload_game = retro_unload_game;
+    api.run = retro_run;
+    api.serialize_size = retro_serialize_size;
+    api.serialize = retro_serialize;
+    api.unserialize = retro_unserialize;
+}
+
+#ifdef GS_PROBE_RESPONSE
+/* Loads a caller-named core archive and fills the table from its exports. Every
+   symbol is required; a missing one closes the handle and names it. */
+static bool api_core(const char *path)
+{
+    core_handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+    if (!core_handle) {
+        fprintf(stderr, "--core %s: %s\n", path, dlerror());
+        return false;
+    }
+#define LOAD(field, name) do { \
+    void *symbol = dlsym(core_handle, (name)); \
+    if (!symbol) { \
+        fprintf(stderr, "--core %s: missing %s: %s\n", path, (name), dlerror()); \
+        dlclose(core_handle); \
+        core_handle = NULL; \
+        return false; \
+    } \
+    memcpy(&api.field, &symbol, sizeof(api.field)); \
+} while (0)
+    LOAD(api_version, "retro_api_version");
+    LOAD(set_environment, "retro_set_environment");
+    LOAD(set_video_refresh, "retro_set_video_refresh");
+    LOAD(set_audio_sample_batch, "retro_set_audio_sample_batch");
+    LOAD(set_input_state, "retro_set_input_state");
+    LOAD(init, "retro_init");
+    LOAD(deinit, "retro_deinit");
+    LOAD(load_game, "retro_load_game");
+    LOAD(unload_game, "retro_unload_game");
+    LOAD(run, "retro_run");
+    LOAD(serialize_size, "retro_serialize_size");
+    LOAD(serialize, "retro_serialize");
+    LOAD(unserialize, "retro_unserialize");
+#undef LOAD
+    unsigned version = api.api_version();
+    if (version != RETRO_API_VERSION) {
+        fprintf(stderr, "--core %s: API version %u, expected %u\n",
+                path, version, (unsigned)RETRO_API_VERSION);
+        dlclose(core_handle);
+        core_handle = NULL;
+        return false;
+    }
+    return true;
+}
+#endif
 static const struct {
     const char *name;
     unsigned id;
@@ -57,6 +145,7 @@ static bool console_file_present;
 static bool firmware_mismatch;
 
 struct response_options {
+    const char *core;
     const char *firmware;
     unsigned start, offsets, hold;
     unsigned ahead[MAX_AHEADS];
@@ -365,7 +454,9 @@ static int parse_response_flags(int argc, char **argv, struct response_options *
             return -1;
         }
         const char *value = argv[i + 1];
-        if (!strcmp(flag, "--firmware")) {
+        if (!strcmp(flag, "--core")) {
+            options->core = value;
+        } else if (!strcmp(flag, "--firmware")) {
             options->firmware = value;
         } else if (!strcmp(flag, "--buttons")) {
             if (!parse_buttons(value, options))
@@ -542,19 +633,19 @@ static void report_unmeasured(const int *found, const struct response_options *o
    digest is what digest_target received. */
 static bool response_step(unsigned ahead)
 {
-    retro_run();
+    api.run();
     if (!ahead)
         return true;
-    size_t bytes = retro_serialize_size();
+    size_t bytes = api.serialize_size();
     if (!bytes)
         return false;
     void *state = malloc(bytes);
     if (!state)
         return false;
-    bool ok = retro_serialize(state, bytes);
+    bool ok = api.serialize(state, bytes);
     for (unsigned i = 0; ok && i < ahead; ++i)
-        retro_run();
-    ok = ok && retro_unserialize(state, bytes);
+        api.run();
+    ok = ok && api.unserialize(state, bytes);
     free(state);
     return ok;
 }
@@ -565,18 +656,18 @@ static bool run_branch(const unsigned char *cart, size_t size, unsigned ahead,
                        uint8_t *digests)
 {
     struct retro_game_info game = {.data = cart, .size = size};
-    if (!retro_load_game(&game))
+    if (!api.load_game(&game))
         return false;
     for (unsigned frame = 0; frame < span; ++frame) {
         bool pressed = mask && frame >= start && frame < start + hold;
         cached_input = pressed ? (uint16_t)mask : 0;
         digest_target = digests + (size_t)frame * 32;
         if (!response_step(ahead)) {
-            retro_unload_game();
+            api.unload_game();
             return false;
         }
     }
-    retro_unload_game();
+    api.unload_game();
     return true;
 }
 
@@ -731,11 +822,14 @@ done:
 
 int main(int argc, char **argv)
 {
+    api_linked();
     int first = 1;
 #ifdef GS_PROBE_RESPONSE
     struct response_options options = {0};
     first = parse_response_flags(argc, argv, &options);
     if (first < 0)
+        return 2;
+    if (options.core && !api_core(options.core))
         return 2;
 #endif
     if (argc - first < 2) {
@@ -830,11 +924,11 @@ int main(int argc, char **argv)
     response_mode = options.button_count > 0;
 #endif
     if (option || power || script || response_mode)
-        retro_set_input_state(input);
-    retro_set_environment(environment);
-    retro_set_video_refresh(video);
-    retro_set_audio_sample_batch(audio);
-    retro_init();
+        api.set_input_state(input);
+    api.set_environment(environment);
+    api.set_video_refresh(video);
+    api.set_audio_sample_batch(audio);
+    api.init();
     int result = 0;
     for (int i = first + 1; i < argc; ++i) {
         size_t size = 0;
@@ -859,7 +953,7 @@ int main(int argc, char **argv)
         }
 #endif
         struct retro_game_info game = {.data = cart, .size = size};
-        bool loaded = retro_load_game(&game);
+        bool loaded = api.load_game(&game);
         free(cart);
         if (!loaded) {
             puts("load refused");
@@ -869,20 +963,22 @@ int main(int argc, char **argv)
         null_video = nonblank_video = audio_callbacks = nonzero_audio = 0;
         captured = false;
         for (frame_number = 1; frame_number <= run_calls; ++frame_number)
-            retro_run();
+            api.run();
         printf("calls=%u null_video=%u nonblank_video=%u audio_callbacks=%u nonzero_audio_callbacks=%u\n",
                run_calls, null_video, nonblank_video, audio_callbacks, nonzero_audio);
         if (capture_directory && !captured) {
             puts("final frame could not be captured");
             result = 1;
         }
-        retro_unload_game();
+        api.unload_game();
     }
-    retro_deinit();
+    api.deinit();
     if (audio_file && fclose(audio_file))
         result = 1;
 #ifdef GS_PROBE_RESPONSE
     cleanup_firmware();
+    if (core_handle)
+        dlclose(core_handle);
 #endif
     return result;
 }

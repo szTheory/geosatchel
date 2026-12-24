@@ -46,6 +46,8 @@ if(BUILD_TESTING)
         # compiled into the probe; non-UNIX builds keep the positional probe.
         target_sources(gs-libretro-probe PRIVATE "${retro_include}/sha256.c")
         target_compile_definitions(gs-libretro-probe PRIVATE GS_PROBE_RESPONSE)
+        # --core loads a published core archive with dlopen.
+        target_link_libraries(gs-libretro-probe PRIVATE ${CMAKE_DL_LIBS})
     endif()
     add_executable(gs-libretro-test "${PROJECT_SOURCE_DIR}/tests/libretro.c")
     target_include_directories(gs-libretro-test PRIVATE "${retro_include}" "${PROJECT_SOURCE_DIR}/sdk/consumer")
