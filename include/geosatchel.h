@@ -77,6 +77,9 @@ gs_status gs_load_color(gs_machine *machine, const void *firmware, size_t firmwa
 gs_status gs_load_original_diagnostic(gs_machine *machine, const void *firmware,
                                       size_t firmware_bytes, const void *cart, size_t cart_bytes);
 gs_status gs_reset(gs_machine *machine);
+/* Resets the machine but keeps the battery-backed RAM and clock, as the
+   console's reset button does. A reset never discards play-time progress. */
+gs_status gs_reset_preserving_memory(gs_machine *machine);
 /* Flash is machine-owned. A restored image becomes the clean baseline. */
 const uint8_t *gs_flash_image(const gs_machine *machine, size_t *bytes);
 gs_status gs_flash_restore(gs_machine *machine, const void *image, size_t bytes);
@@ -84,6 +87,10 @@ bool gs_flash_changed(const gs_machine *machine);
 void gs_flash_mark_saved(gs_machine *machine);
 /* Differs after any change to flash, so a host can wait for writes to settle. */
 uint32_t gs_flash_revision(const gs_machine *machine);
+/* The guest's battery-backed work RAM, borrowed until the machine is destroyed.
+   The libretro adapter exposes it as system RAM so a host can inspect or patch
+   the running console. */
+uint8_t *gs_machine_ram(gs_machine *machine, size_t *bytes);
 /* The console's battery-backed state is separate from cartridge flash. After a
    load, restore a saved console and ask for power; the firmware then starts the
    cartridge without its first-time setup. To save one, power off and serialize

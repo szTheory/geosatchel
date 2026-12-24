@@ -34,6 +34,15 @@ void gs_destroy(gs_machine *machine)
     free(machine);
 }
 
+uint8_t *gs_machine_ram(gs_machine *machine, size_t *bytes)
+{
+    if (!machine)
+        return NULL;
+    if (bytes)
+        *bytes = sizeof(machine->run.ram);
+    return machine->run.ram;
+}
+
 static const uint8_t diagnostic_signature[] = {'G', 'S', 'D', 'I', 1};
 static const uint8_t original_firmware_signature[] = {'G', 'S', 'K', '1', 1};
 enum { COLOR_DIAGNOSTIC = 1, ORIGINAL_DIAGNOSTIC = 2 };

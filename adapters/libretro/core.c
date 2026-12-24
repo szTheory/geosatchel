@@ -38,6 +38,9 @@ enum { NO_BUTTON = 16 };
 static struct {
     bool external; /* separately supplied firmware */
     bool console_memory, auto_power, resumed;
+    /* Why the saved console was refused: a file written by other firmware, or
+       one that failed a format check. Both keep_console without re-keying it. */
+    bool console_foreign, console_damaged;
     bool fixed_clock;
     int language; /* -1 keeps what the firmware was told */
     unsigned power_id;
@@ -157,6 +160,10 @@ static void start_console(gs_machine *target)
     if (session.resumed &&
         gs_console_restore(target, session.state, sizeof(session.state)) != GS_OK) {
         session.resumed = false;
+        /* The loader accepted the file but its state did not restore. Treat it
+           as damaged so keep_console preserves it in .bak before any overwrite
+           rather than silently re-keying the owner's file. */
+        session.console_damaged = true;
         log_error("saved console refused", GS_BAD_CONSOLE_STATE);
     }
     gs_clock clock = {1999, 1, 1, 0, 0, 0};
@@ -189,9 +196,22 @@ static void keep_console(void)
     gs_status status = gs_power_off(machine);
     if (status == GS_OK)
         status = gs_console_save(machine, state, sizeof(state));
-    if (status != GS_OK)
+    if (status != GS_OK) {
         log_error("console did not power off; keeping the previous settings", status);
-    else if (!gs_console_store(&console_file, state))
+        return;
+    }
+    /* A console written by other firmware is the owner's; never re-key it, and
+       do not log a second refusal (the load already logged once). */
+    if (session.console_foreign)
+        return;
+    /* A damaged console is preserved before its replacement is written. If it
+       cannot be preserved, refuse the store and keep what is on disk. */
+    if (session.console_damaged &&
+        !gs_console_backup(console_file.path, console_file.directory)) {
+        log_error("console settings backup failed; keeping the previous settings", 1);
+        return;
+    }
+    if (!gs_console_store(&console_file, state))
         log_error("console settings write failed", 1);
 #endif
 }
@@ -385,6 +405,8 @@ bool retro_load_game(const struct retro_game_info *game)
                        option_is("geosatchel_language", "japanese") ? GS_LANGUAGE_JAPANESE : -1;
     session.power_id = power_button();
     session.resumed = false;
+    session.console_foreign = false;
+    session.console_damaged = false;
 #ifdef GS_RETRO_PERSISTENCE
     gs_console_close(&console_file);
     if (raw && session.console_memory) {
@@ -392,8 +414,13 @@ bool retro_load_game(const struct retro_game_info *game)
             log_error("console settings unavailable", 1);
         } else {
             gs_console_read found = gs_console_load(&console_file, session.state);
-            if (found == GS_CONSOLE_REFUSED)
+            if (found == GS_CONSOLE_FOREIGN) {
+                session.console_foreign = true;
                 log_error("saved console refused; starting from setup", GS_BAD_CONSOLE_STATE);
+            } else if (found == GS_CONSOLE_DAMAGED) {
+                session.console_damaged = true;
+                log_error("saved console refused; starting from setup", GS_BAD_CONSOLE_STATE);
+            }
             session.resumed = found == GS_CONSOLE_READ;
         }
     }
@@ -420,11 +447,22 @@ void retro_unload_game(void)
 
 void retro_reset(void)
 {
+#ifdef GS_RESET_MUTATION
+    /* The deliberate old behavior: zero RAM, then restore the launch-time
+       console. The reset proofs must fail against this build. */
     if (machine && gs_reset(machine) == GS_OK) {
         frame_failure_logged = false;
         audio_short_logged = false;
         start_console(machine);
     }
+#else
+    /* A reset keeps the play-time RAM and clock and starts the CPU at the
+       reset vector, so there is no launch-time console to restore. */
+    if (machine && gs_reset_preserving_memory(machine) == GS_OK) {
+        frame_failure_logged = false;
+        audio_short_logged = false;
+    }
+#endif
 }
 
 void retro_run(void)
@@ -513,5 +551,17 @@ bool retro_load_game_special(unsigned type, const struct retro_game_info *info, 
     (void)count;
     return false;
 }
-void *retro_get_memory_data(unsigned id) { (void)id; return NULL; }
-size_t retro_get_memory_size(unsigned id) { (void)id; return 0; }
+void *retro_get_memory_data(unsigned id)
+{
+    if (id != RETRO_MEMORY_SYSTEM_RAM)
+        return NULL;
+    return gs_machine_ram(machine, NULL);
+}
+size_t retro_get_memory_size(unsigned id)
+{
+    if (id != RETRO_MEMORY_SYSTEM_RAM)
+        return 0;
+    size_t bytes = 0;
+    (void)gs_machine_ram(machine, &bytes);
+    return bytes;
+}

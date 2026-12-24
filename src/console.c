@@ -3,6 +3,7 @@
    power button wakes it from this state, whatever cartridge is now in it. */
 #include "pocket.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 /* RAM offsets of the language at 6F87h and of the firmware's 16-bit sum over
@@ -30,6 +31,31 @@ bool gs_is_powered_off(const gs_machine *machine)
            machine->run.io[0xb8] == 0xaa && machine->run.io[0xb9] == 0xaa;
 }
 
+gs_status gs_reset_preserving_memory(gs_machine *machine)
+{
+    if (!machine)
+        return GS_INVALID_ARGUMENT;
+    if (!machine->cart_bytes)
+        return GS_NO_CART;
+    /* The battery keeps RAM and the clock while the console resets; every
+       other register, the video and the sound chip start over. The snapshot is
+       heap-owned so a small host stack (some libretro ports run the core thread
+       with tens of KiB) cannot overflow it during a reset. */
+    uint8_t *ram = malloc(sizeof(machine->run.ram));
+    if (!ram)
+        return GS_INVALID_ARGUMENT;
+    uint8_t clock[7];
+    memcpy(ram, machine->run.ram, sizeof(machine->run.ram));
+    memcpy(clock, machine->run.io + RTC, sizeof(clock));
+    gs_status status = gs_reset(machine);
+    if (status == GS_OK) {
+        memcpy(machine->run.ram, ram, sizeof(machine->run.ram));
+        memcpy(machine->run.io + RTC, clock, sizeof(clock));
+    }
+    free(ram);
+    return status;
+}
+
 void gs_power_on(gs_machine *machine)
 {
     if (machine)
@@ -42,6 +68,12 @@ gs_status gs_power_off(gs_machine *machine)
         return GS_INVALID_ARGUMENT;
     if (!machine->cart_bytes)
         return GS_NO_CART;
+#ifndef GS_TEST_POWER_ON_MUTATION
+    /* start_console requests power-on on every load, but a guest that never
+       halts leaves the request pending. A surviving request would re-arm the
+       power NMI after this power-off halts the guest, so cancel it here. */
+    machine->run.power_on_requested = false;
+#endif
     /* A stack that reaches those tables (Crush Roller's ends near 6020h) is
        overwritten and the firmware returns into data, so move it first. */
     uint32_t sp = machine->run.main.sp;

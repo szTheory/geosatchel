@@ -29,6 +29,8 @@ include(GNUInstallDirs)
 # resolve it once here even when BUILD_TESTING is off.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 option(GS_TEST_VBLANK_MUTATION "Deliberately delay vblank by one tick" OFF)
+option(GS_TEST_RESET_MUTATION "Deliberately restore the launch-time console on reset" OFF)
+option(GS_TEST_POWER_ON_MUTATION "Deliberately keep a pending power-on request during power-off" OFF)
 option(GS_BUILD_LIBFUTURO "Build the pinned diagnostic libfuturo SDK" OFF)
 option(GS_PACKAGE_TESTS "Register the real-archive package tests" OFF)
 set(GS_PACKAGE_OUT "${CMAKE_BINARY_DIR}/package" CACHE PATH "Package output directory")
@@ -64,6 +66,10 @@ target_include_directories(geosatchel PUBLIC "$<BUILD_INTERFACE:${CMAKE_CURRENT_
 if(GS_TEST_VBLANK_MUTATION)
     target_compile_definitions(geosatchel-objects PRIVATE GS_VBLANK_TICK_OFFSET=1)
 endif()
+# The cancel in gs_power_off compiles out, restoring the pre-fix behaviour.
+if(GS_TEST_POWER_ON_MUTATION)
+    target_compile_definitions(geosatchel-objects PRIVATE GS_TEST_POWER_ON_MUTATION)
+endif()
 # Every consumer of the object library reports the same derived version.
 target_compile_definitions(geosatchel-objects PRIVATE GS_VERSION="${PROJECT_VERSION}")
 
@@ -88,22 +94,33 @@ if(BUILD_TESTING)
     set(lag6_cart "${fixture_dir}/lag6-witness.ngc")
     set(flash_lag3_cart "${fixture_dir}/flash-lag3-witness.ngc")
     set(control_active_cart "${fixture_dir}/control-active.ngc")
+    set(console_bios "${fixture_dir}/console-witness.bios")
+    set(console_cart "${fixture_dir}/console-witness.ngc")
+    set(console_foreign_bios "${fixture_dir}/console-foreign.bios")
     add_custom_command(OUTPUT "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
         "${original_rom}" "${original_cart}"
         "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}"
         "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}" "${control_active_cart}"
+        "${console_bios}" "${console_cart}" "${console_foreign_bios}"
         COMMAND Python3::Interpreter "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-fixtures.py" "${fixture_dir}"
         DEPENDS tests/make-fixtures.py VERBATIM)
     add_custom_target(gs-fixtures ALL DEPENDS "${diag_cart}" "${flash_cart}" "${boot_rom}" "${boot_cart}"
         "${original_rom}" "${original_cart}"
         "${progress_cart}" "${progress_8mbit_cart}" "${progress_16mbit_cart}" "${progress_32mbit_cart}"
-        "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}" "${control_active_cart}")
+        "${lag3_cart}" "${lag6_cart}" "${flash_lag3_cart}" "${control_active_cart}"
+        "${console_bios}" "${console_cart}" "${console_foreign_bios}")
     add_executable(gs-native-test tests/native.c)
     target_include_directories(gs-native-test PRIVATE src sdk/consumer)
     target_link_libraries(gs-native-test PRIVATE geosatchel)
     gs_c_target(gs-native-test)
     add_dependencies(gs-native-test gs-fixtures)
     add_test(NAME native COMMAND gs-native-test "${diag_cart}" "${flash_cart}")
+    add_executable(gs-console-witness-test tests/console-witness.c)
+    target_include_directories(gs-console-witness-test PRIVATE src sdk/consumer)
+    target_link_libraries(gs-console-witness-test PRIVATE geosatchel)
+    gs_c_target(gs-console-witness-test)
+    add_dependencies(gs-console-witness-test gs-fixtures)
+    add_test(NAME console-witness COMMAND gs-console-witness-test "${console_bios}" "${console_cart}" "${console_foreign_bios}")
     add_test(NAME diagnostic COMMAND geosatchel-diagnostic "${diag_cart}")
     add_test(NAME ci-budgets COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci-budgets.test.py"
@@ -126,6 +143,9 @@ if(BUILD_TESTING)
     add_test(NAME ci-gate COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/ci-gate.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}")
+    add_test(NAME diagnostic-doc COMMAND Python3::Interpreter
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/diagnostic-doc.test.py"
+        "${CMAKE_CURRENT_SOURCE_DIR}/docs/diagnostic.md")
     add_test(NAME release-automation COMMAND Python3::Interpreter
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-automation.test.py"
         "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -144,6 +164,15 @@ if(BUILD_TESTING)
         add_test(NAME release-preflight COMMAND Python3::Interpreter
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-preflight.test.py"
             "${CMAKE_CURRENT_SOURCE_DIR}/tools/release-preflight.sh")
+        # The commit-type gate drives throwaway git repositories, and the
+        # recovery record is a POSIX shell sequence, so neither is registered
+        # on Windows.
+        add_test(NAME release-commits COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-commits.test.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tools/release-commits.py")
+        add_test(NAME release-recovery-doc COMMAND Python3::Interpreter
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/release-recovery-doc.test.py"
+            "${CMAKE_CURRENT_SOURCE_DIR}/docs/maintainer-workflow.md")
         # The installer is POSIX sh, so it is never registered on Windows.
         add_test(NAME install COMMAND Python3::Interpreter
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/install.test.py"

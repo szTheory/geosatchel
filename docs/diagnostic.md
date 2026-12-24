@@ -181,6 +181,34 @@ stretched once `N + 1 == d`; a discarded speculative flash write leaves the
 original save byte; and a secondary instance writes nothing. Run it with
 `ctest -R runahead`.
 
+### Run-ahead response
+
+The public `lag6-witness.ngc` fixture answers a held A six frames after the
+press with the authored BIOS, and four frames with two frames of run-ahead. The
+probe measures the response as a per-frame picture digest against an idle run,
+so the fixture's black idle picture still registers a change. Run it against
+the published `v0.22.0` macOS core:
+
+```sh
+tmp=$(mktemp -d)
+gh release download v0.22.0 --pattern geosatchel-libretro-macos-arm64.tar.gz --dir "$tmp"
+tar xzf "$tmp/geosatchel-libretro-macos-arm64.tar.gz" -C "$tmp"
+python3 -I tests/make-fixtures.py "$tmp/fixtures"
+build/adapters/libretro/gs-libretro-probe \
+    --core "$tmp/geosatchel-libretro-macos-arm64/geosatchel_libretro.dylib" \
+    --firmware "$tmp/fixtures/geosatchel-boot.bios" \
+    --buttons a --start 40 --offsets 1 --hold 12 --ahead 0,2 --require-measured \
+    "$tmp/fixtures" "$tmp/fixtures/lag6-witness.ngc"
+```
+
+The run exits 0 and reports `"found0":{"a":[6]}` and `"found2":{"a":[4]}`. The
+recorded digests are the core
+`e1ac7d5f939950da9c548886c1d8d55b1ccb7e935ce0311dce11216ed48d9a94`, the
+authored BIOS
+`d42628062ce777e6e7ad2844ce0958e821e728adfdccaab7d7aeb9313b3d59d1` and the
+`lag6-witness.ngc` fixture
+`065899b19556a4398819b5f6cdd4557a454054609e3fea461c8bb2bcf243bad6`.
+
 ### Core options
 
 | Key | Values (first is the default) |
@@ -197,8 +225,8 @@ so setup does not run again.
 
 ### Console settings
 
-With separately loaded firmware the console keeps its settings and clock
-across cartridges, apart from cartridge saves. On quit the core switches the
+With separately loaded firmware the console keeps its settings across
+cartridges, apart from cartridge saves. On quit the core switches the
 console off, as an owner would, and writes `geosatchel-console.gsc` to the
 save directory. The next launch restores it and switches it on, so the
 firmware skips first-time setup. Every cartridge that shares a save directory
@@ -207,6 +235,16 @@ it and replaced atomically; a file that fails those checks is left alone and
 the console starts from setup. It is not rewritten if the console cannot
 power off, for instance after a guest fault. Deleting it, or disabling
 `geosatchel_console_memory`, returns to setup.
+
+The clock is not kept. At every launch the core sets the guest clock to the
+host's local time, or to 1999-01-01 00:00 when `geosatchel_clock` is `fixed`.
+The saved console's clock is restored first and then replaced, so the guest
+always starts at the host's time rather than the time it was switched off.
+
+libfuturo has no host clock. A package load starts the console at
+1999-01-01 00:00. A media import restores the saved console,
+including its clock, and switches it on, so an imported console keeps the
+time it was switched off with.
 
 The harness exercises the authored
 cartridge through the shared ABI. Stock firmware and retail cartridges

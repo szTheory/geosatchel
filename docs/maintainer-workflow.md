@@ -357,6 +357,45 @@ record now goes to a `release-record/<tag>` branch and lands through an
 auto-merged pull request, which is the same gate as any other change. The
 `v0.20.1` record is committed alongside this note.
 
+### Re-verifying a published release
+
+The `verify` job runs only inside the train, so an already-published tag cannot
+be re-verified by re-running that job. This is the REL-01 recovery: repeat the
+same checks by hand against the published assets, with every scratch path in a
+fresh temporary directory. Run it from the source checkout so
+`tools/check-package.sh` builds its own check host.
+
+    TAG=v0.22.0
+    work=$(mktemp -d)
+    mkdir -p "$work/assets" "$work/home"
+    gh release download "$TAG" --dir "$work/assets"
+    (cd "$work/assets" && shasum -a 256 -c SHA256SUMS)
+    tools/check-package.sh "$work/assets/geosatchel-libretro-macos-arm64.tar.gz"
+    HOME="$work/home" sh "$work/assets/install.sh" --version "$TAG"
+    HOME="$work/home" GS_LATEST_TAG="$TAG" sh "$work/assets/install.sh" --check
+
+On Linux, check the outer `SHA256SUMS` with `sha256sum -c SHA256SUMS` instead of
+`shasum -a 256 -c SHA256SUMS`. Pass the host archive to `tools/check-package.sh`:
+the macOS arm64 archive on Apple Silicon, the Linux x86_64 archive on Linux. The
+release's own `install.sh` installs the pinned tag into the throwaway `HOME`, so
+the maintainer's real install is untouched. `GS_LATEST_TAG` makes `--check`
+compare against the tag under test instead of resolving `releases/latest`, which
+is what makes the check meaningful for any tag; omit it only when the tag under
+test is the current `releases/latest`.
+
+Observed result: on 2026-12-23 the sequence was run against `v0.22.0` on a
+macOS arm64 host. `gh release download v0.22.0` fetched the five assets, and
+`shasum -a 256 -c SHA256SUMS` reported `OK` for all three archives and for
+`install.sh`. `tools/check-package.sh` on
+`geosatchel-libretro-macos-arm64.tar.gz` (SHA-256
+`4a7c02874eb3c25b9afc18ef5eecb6299eae07784987fd847e3ee6136fc31aec`) printed
+`package check: 4 cases passed`. The release's own `install.sh --version v0.22.0`
+printed `installing geosatchel v0.22.0 (sha256
+4a7c02874eb3c25b9afc18ef5eecb6299eae07784987fd847e3ee6136fc31aec)` and `wrote
+install receipt`, and `install.sh --check` printed `geosatchel: up to date
+(v0.22.0)` both with and without `GS_LATEST_TAG=v0.22.0`, because `v0.22.0` is
+the current `releases/latest`.
+
 ### GITHUB_TOKEN-only rehearsal
 
 On a scratch branch and a scratch workflow triggered by a push to that branch,

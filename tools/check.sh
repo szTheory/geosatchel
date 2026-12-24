@@ -73,3 +73,29 @@ if ! grep -F 'm->run.trace.first_vblank == 78280' "$work/mutation.log"; then
     exit 1
 fi
 printf '%s\n' 'One-tick vblank mutation rejected by the expected assertion.'
+
+cmake -S "$root" -B "$work/reset-mutation" -DCMAKE_BUILD_TYPE=Release \
+    -DGS_TEST_RESET_MUTATION=ON -DGS_BUILD_LIBRETRO=ON -DBUILD_TESTING=ON
+cmake --build "$work/reset-mutation" --parallel --target gs-libretro-console-test
+python3 -I "$root/tests/console-journey.py" \
+    "$work/reset-mutation/adapters/libretro/gs-libretro-console-test" \
+    "$work/reset-mutation/fixtures" --expect-reset-mutation
+
+cmake -S "$root" -B "$work/power-on-mutation" -DCMAKE_BUILD_TYPE=Release \
+    -DGS_TEST_POWER_ON_MUTATION=ON -DGS_BUILD_LIBRETRO=ON -DBUILD_TESTING=ON
+cmake --build "$work/power-on-mutation" --parallel --target gs-libretro-console-test
+python3 -I "$root/tests/console-journey.py" \
+    "$work/power-on-mutation/adapters/libretro/gs-libretro-console-test" \
+    "$work/power-on-mutation/fixtures" --expect-power-on-mutation
+printf '%s\n' 'Pending power-on mutation rejected by the inverted Phase 43 case.'
+
+cp "$root/docs/diagnostic.md" "$work/diagnostic-retired.md"
+printf '\nWith separately loaded firmware the console keeps its settings and clock\nacross cartridges.\n' \
+    >> "$work/diagnostic-retired.md"
+if python3 -I "$root/tests/diagnostic-doc.test.py" "$work/diagnostic-retired.md" \
+        > "$work/doc-mutation.log" 2>&1; then
+    printf '%s\n' 'The retired clock claim mutation unexpectedly passed.' >&2
+    exit 1
+fi
+grep -F 'retired clock claim' "$work/doc-mutation.log"
+printf '%s\n' 'Retired clock claim rejected by the documentation test.'
