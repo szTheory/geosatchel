@@ -113,6 +113,25 @@ def guest_fault(harness, fixtures):
         shutil.rmtree(base, ignore_errors=True)
 
 
+def power_on_pending(harness, fixtures):
+    # The Phase 43 reproduction with its assertions inverted. A fresh launch with
+    # auto_power enabled leaves the power-on request pending; a busy-spinning
+    # cart never consumes it, so before the fix the power-off NMI re-armed and
+    # the console was never stored. gs_power_off now cancels the request, so a
+    # clean quit powers off and writes the file. The fix and this proof share
+    # one commit.
+    base, system, save = make_root(fixtures, "console-witness.bios")
+    try:
+        result = run(harness, system, save, fixtures / "console-witness.ngc",
+                     "witness", "2", auto_power="enabled")
+        assert result.returncode == 0, result
+        assert count(result.stderr, POWER_OFF) == 0, result.stderr
+        assert count(result.stderr, REFUSED) == 0, result.stderr
+        assert (save / CONSOLE_NAME).exists()
+    finally:
+        shutil.rmtree(base, ignore_errors=True)
+
+
 def foreign(harness, fixtures):
     # A file written by other firmware is refused and never re-keyed, even
     # though a clean quit would otherwise store whatever firmware is loaded.
@@ -314,6 +333,7 @@ def main():
     journey(harness, fixtures)
     power_off_fail(harness, fixtures)
     guest_fault(harness, fixtures)
+    power_on_pending(harness, fixtures)
     foreign(harness, fixtures)
     damaged(harness, fixtures)
     restore_refused(harness, fixtures)

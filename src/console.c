@@ -68,6 +68,12 @@ gs_status gs_power_off(gs_machine *machine)
         return GS_INVALID_ARGUMENT;
     if (!machine->cart_bytes)
         return GS_NO_CART;
+#ifndef GS_TEST_POWER_ON_MUTATION
+    /* start_console requests power-on on every load, but a guest that never
+       halts leaves the request pending. A surviving request would re-arm the
+       power NMI after this power-off halts the guest, so cancel it here. */
+    machine->run.power_on_requested = false;
+#endif
     /* A stack that reaches those tables (Crush Roller's ends near 6020h) is
        overwritten and the firmware returns into data, so move it first. */
     uint32_t sp = machine->run.main.sp;
