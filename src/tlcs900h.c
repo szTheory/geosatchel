@@ -1158,13 +1158,15 @@ void gs_main_step(gs_machine *machine)
     bool from_sound = sound > priority;
     if (from_sound)
         priority = sound;
-    unsigned timer_flag = 0;
-    for (unsigned timer = 0; timer < 2; ++timer) {
-        unsigned shift = 4 * timer;
-        unsigned control = machine->run.io[0x73] >> shift;
+    /* 73h holds timers 0 and 1, 74h timers 2 and 3. */
+    unsigned timer_flag = 0, pending_timer = 0;
+    for (unsigned timer = 0; timer < 4; ++timer) {
+        unsigned shift = 4 * (timer & 1u);
+        unsigned control = machine->run.io[0x73 + timer / 2] >> shift;
         unsigned level = control & 7u;
         if ((control & 8u) && level != 7 && level > priority) {
             priority = level;
+            pending_timer = timer;
             timer_flag = 8u << shift;
         }
     }
@@ -1178,8 +1180,8 @@ void gs_main_step(gs_machine *machine)
     if (priority && priority >= ((cpu->sr >> 12) & 7u)) {
         uint32_t vector = 0xffff2c;
         if (timer_flag) {
-            machine->run.io[0x73] &= (uint8_t)~timer_flag;
-            vector = timer_flag == 8u ? 0xffff40 : 0xffff44;
+            machine->run.io[0x73 + pending_timer / 2] &= (uint8_t)~timer_flag;
+            vector = 0xffff40 + 4 * pending_timer;
         } else if (from_sound) {
             machine->run.sound_irq_pending = false;
             vector = 0xffff30;

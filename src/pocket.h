@@ -66,7 +66,7 @@ struct gs_machine {
         uint64_t adc_ready;
         uint16_t adc_result[4];
         uint16_t timer_prescale;
-        uint8_t timer01_count[2], timer3_count;
+        uint8_t timer_count[4];
         bool timer3_output;
         bool clock_written;
         bool irq_pending, sound_irq_pending, power_nmi_pending, power_on_requested;

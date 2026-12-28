@@ -327,6 +327,119 @@ static void main_timers(gs_machine *machine)
     memcpy(machine->firmware + 0xff40, saved_vectors, sizeof(vectors));
 }
 
+/* Timers 2 and 3 are a second pair with their own interrupts and priority
+   register. */
+static void upper_main_timers(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sp = 0x7000;
+    cpu->sr = 0x8800;
+    cpu->halted = true;
+    gs_bus_write(machine, 0x4000, 0x05); /* HALT after each return. */
+    gs_bus_write(machine, 0x4001, 0x05);
+    static const uint8_t timer2_handler[] = {0xc1, 0x00, 0x43, 0x61, 0x07}; /* INC 1,($4300); RETI */
+    static const uint8_t timer3_handler[] = {0xc1, 0x01, 0x43, 0x61, 0x07}; /* INC 1,($4301); RETI */
+    memcpy(machine->run.ram + 0x100, timer2_handler, sizeof(timer2_handler));
+    memcpy(machine->run.ram + 0x200, timer3_handler, sizeof(timer3_handler));
+    static const uint8_t vectors[] = {0x00, 0x41, 0x00, 0x00, 0x00, 0x42, 0x00, 0x00};
+    uint8_t saved_vectors[sizeof(vectors)];
+    memcpy(saved_vectors, machine->firmware + 0xff48, sizeof(vectors));
+    memcpy(machine->firmware + 0xff48, vectors, sizeof(vectors));
+
+    gs_bus_write(machine, 0x74, 0xbb);
+    CHECK(gs_bus_read(machine, 0x74) == 0x33); /* Software cannot set pending flags. */
+    gs_bus_write(machine, 0x26, 30);
+    gs_bus_write(machine, 0x27, 40);
+    gs_bus_write(machine, 0x28, 0x0b); /* Independent clocks, both every 2048 ticks. */
+    gs_frame frame;
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK && frame.ticks == 78280);
+    gs_bus_write(machine, 0x20, 0x8c);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x4300) == 1 && gs_bus_read(machine, 0x4301) == 1);
+    CHECK(machine->run.trace.irq_count == 2 && machine->run.trace.irq_tick == 78280 + 81920);
+    CHECK(gs_bus_read(machine, 0x74) == 0x33 && cpu->sp == 0x7000);
+    gs_bus_write(machine, 0x20, 0x80);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(machine->run.trace.irq_count == 2);
+
+    /* A masked match stays pending until a zero is written to its flag. */
+    CHECK(gs_reset(machine) == GS_OK);
+    cpu->halted = true;
+    gs_bus_write(machine, 0x26, 1);
+    gs_bus_write(machine, 0x27, 2);
+    gs_bus_write(machine, 0x28, 0x01); /* Timer 3 counts timer 2's matches. */
+    gs_bus_write(machine, 0x20, 0x8c);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x74) == 0x88);
+    gs_bus_write(machine, 0x74, 0x80);
+    CHECK(gs_bus_read(machine, 0x74) == 0x80);
+
+    /* Micro DMA started by vector 12h or 13h takes the place of the interrupt,
+       and stopping a timer clears its count. */
+    CHECK(gs_reset(machine) == GS_OK);
+    cpu->halted = true;
+    for (unsigned channel = 0; channel < 2; ++channel) {
+        cpu->dma_mode[channel] = 0x14;      /* count the transfers */
+        cpu->dma_count[channel] = 0xffff;
+        gs_bus_write(machine, 0x7c + channel, 0x12 + channel);
+    }
+    gs_bus_write(machine, 0x26, 100);
+    gs_bus_write(machine, 0x27, 100);
+    gs_bus_write(machine, 0x28, 0x05);      /* both every 128 ticks */
+    gs_bus_write(machine, 0x20, 0x8c);
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK); /* 611 counts */
+    CHECK(cpu->dma_source[0] == 6 && cpu->dma_source[1] == 6);
+    CHECK(gs_bus_read(machine, 0x74) == 0);
+    CHECK(machine->run.timer_count[2] == 11 && machine->run.timer_count[3] == 11);
+    gs_bus_write(machine, 0x20, 0x80);
+    CHECK(machine->run.timer_count[2] == 0 && machine->run.timer_count[3] == 0);
+    memcpy(machine->firmware + 0xff48, saved_vectors, sizeof(vectors));
+}
+
+/* Games play voice clips from a timer 2 interrupt that writes the DACs, and
+   the handler stops its own timer after the last sample. The game waits for
+   that run bit to clear before it accepts a button. */
+static void sample_timer_ends_a_wait(gs_machine *machine)
+{
+    CHECK(gs_reset(machine) == GS_OK);
+    gs_main_cpu *cpu = &machine->run.main;
+    cpu->pc = 0x4000;
+    cpu->sp = 0x7000;
+    cpu->sr = 0x8800;
+    static const uint8_t wait[] = {
+        0xf0, 0x20, 0xca,                   /* BIT 2,($20) */
+        0x6e, 0xfb,                         /* JR NZ, back to the test */
+        0xf1, 0x02, 0x43, 0x00, 0x5a,       /* LD ($4302),$5a */
+        0x05                                /* HALT */
+    };
+    static const uint8_t handler[] = {
+        0xc1, 0x00, 0x43, 0x61,             /* INC 1,($4300) */
+        0xc1, 0x00, 0x43, 0x3f, 0x05,       /* CP ($4300),5 */
+        0x6e, 0x04,                         /* JR NZ, to RETI */
+        0xc0, 0x20, 0x3c, 0xfb,             /* AND ($20),$fb */
+        0x07                                /* RETI */
+    };
+    memcpy(machine->run.ram, wait, sizeof(wait));
+    memcpy(machine->run.ram + 0x100, handler, sizeof(handler));
+    static const uint8_t vector[] = {0x00, 0x41, 0x00, 0x00};
+    uint8_t saved_vector[sizeof(vector)];
+    memcpy(saved_vector, machine->firmware + 0xff48, sizeof(vector));
+    memcpy(machine->firmware + 0xff48, vector, sizeof(vector));
+
+    gs_bus_write(machine, 0x74, 0x05);
+    gs_bus_write(machine, 0x26, 6);
+    gs_bus_write(machine, 0x28, 0x01);      /* 8 kHz */
+    gs_bus_write(machine, 0x20, 0x84);
+    gs_frame frame;
+    CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
+    CHECK(gs_bus_read(machine, 0x4302) == 0x5a);
+    CHECK(gs_bus_read(machine, 0x4300) == 5 && machine->run.trace.irq_count == 5);
+    CHECK(gs_bus_read(machine, 0x20) == 0x80);
+    memcpy(machine->firmware + 0xff48, saved_vector, sizeof(vector));
+}
+
 static void sound_timer(gs_machine *machine)
 {
     static const uint8_t boot[] = {
@@ -1204,7 +1317,7 @@ static void hblank_clocks_timer_zero(gs_machine *machine)
         machine->run.io[0x22] = 200;
         gs_frame frame;
         CHECK(gs_run_frame(machine, 0, &frame) == GS_OK);
-        CHECK(machine->run.timer01_count[0] == cases[i].count);
+        CHECK(machine->run.timer_count[0] == cases[i].count);
     }
 }
 
@@ -1394,6 +1507,8 @@ int main(int argc, char **argv)
     power_and_battery(machine);
     sound_load_word(machine);
     main_timers(machine);
+    sample_timer_ends_a_wait(machine);
+    upper_main_timers(machine);
     sound_timer(machine);
     sound_nmi(machine);
     free(cart);
