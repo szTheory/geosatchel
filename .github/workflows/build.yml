@@ -33,9 +33,9 @@ jobs:
         run: python3 -I tests/release-publish.test.py "$GITHUB_WORKSPACE"
       - name: Build and verify the native and SDK diagnostic
         run: /usr/bin/time -p tools/check.sh
-      - name: Run the tests under AddressSanitizer and UBSan
-        run: tools/check-sanitizers.sh
       - name: Fuzz the untrusted parsers
         env:
           GS_FUZZ_REQUIRE_LIMITS: "1"
         run: tools/check-fuzz.sh
+      - name: Run the tests under AddressSanitizer and UBSan
+        run: tools/check-sanitizers.sh
