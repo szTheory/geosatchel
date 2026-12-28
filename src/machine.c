@@ -273,48 +273,50 @@ bool gs_micro_dma(gs_machine *machine, unsigned vector)
     return false;
 }
 
+/* One pair of 8-bit timers: 0 and 1, or 2 and 3. A match raises that timer's
+   interrupt unless a micro DMA channel takes it. external is the pulse on the
+   lower timer's input, which only timer 0 has. Returns whether the upper timer
+   matched. */
+static bool step_timer_pair(gs_machine *machine, unsigned pair, bool prescaler, bool external)
+{
+    unsigned run = (machine->run.io[0x20] >> (2 * pair)) & 3u;
+    unsigned mode = machine->run.io[0x24 + 4 * pair];
+    if (!run || (mode & 0xc0))
+        return false;
+    static const unsigned divisor[2][4] = {{0, 128, 512, 2048}, {0, 128, 2048, 32768}};
+    bool match = false;
+    for (unsigned upper = 0; upper < 2; ++upper) {
+        unsigned timer = 2 * pair + upper;
+        unsigned clock = divisor[upper][(mode >> (2 * upper)) & 3u];
+        /* Clock 0 is the external input for the lower timer and the lower
+           timer's match for the upper one. */
+        bool edge = clock ? prescaler && !(machine->run.timer_prescale & (clock - 1)) :
+                    upper ? match : external;
+        match = (run & (1u << upper)) && edge &&
+            ++machine->run.timer_count[timer] ==
+                machine->run.io[0x22 + 4 * pair + upper];
+        if (match) {
+            machine->run.timer_count[timer] = 0;
+            if (!gs_micro_dma(machine, 0x10 + timer))
+                machine->run.io[0x73 + pair] |= (uint8_t)(0x08u << (4 * upper));
+        }
+    }
+    return match;
+}
+
 /* hblank is the pulse on timer 0's external input, TI0. */
 static void step_timers(gs_machine *machine, bool hblank)
 {
-    uint8_t run = machine->run.io[0x20];
-    bool prescaler = (run & 0x80) != 0;
+    bool prescaler = (machine->run.io[0x20] & 0x80) != 0;
     if (prescaler)
         ++machine->run.timer_prescale;
-    else if (!hblank)
+    /* Every internal clock is a multiple of 128 ticks, so between those and
+       the H-blank pulses no timer can count. */
+    if (!hblank && (!prescaler || (machine->run.timer_prescale & 127u)))
         return;
-    unsigned timer01_mode = machine->run.io[0x24];
-    if ((run & 3u) && !(timer01_mode & 0xc0)) {
-        static const unsigned divisor[2][4] = {{0, 128, 512, 2048}, {0, 128, 2048, 32768}};
-        bool previous_match = false;
-        for (unsigned timer = 0; timer < 2; ++timer) {
-            unsigned clock = divisor[timer][(timer01_mode >> (2 * timer)) & 3u];
-            /* Clock 0 is TI0 for timer 0 and timer 0's output for timer 1. */
-            bool edge = clock ? prescaler && !(machine->run.timer_prescale & (clock - 1)) :
-                        timer ? previous_match : hblank;
-            previous_match = (run & (1u << timer)) && edge &&
-                ++machine->run.timer01_count[timer] == machine->run.io[0x22 + timer];
-            if (previous_match) {
-                machine->run.timer01_count[timer] = 0;
-                if (!gs_micro_dma(machine, 0x10 + timer))
-                    machine->run.io[0x73] |= (uint8_t)(0x08u << (4 * timer));
-            }
-        }
-    }
-
-    if (!prescaler)
-        return;
-    unsigned mode = machine->run.io[0x28];
-    unsigned clock = (mode >> 2) & 3u;
-    if (!(run & 8u) || (mode & 0xc0) || !clock)
-        return;
-    static const unsigned divisor[] = {0, 128, 2048, 32768};
-    if (machine->run.timer_prescale & (divisor[clock] - 1))
-        return;
-    if (++machine->run.timer3_count == machine->run.io[0x27]) {
-        machine->run.timer3_count = 0;
-        if (machine->run.io[0x25] & 0x20)
-            timer3_output(machine, !machine->run.timer3_output);
-    }
+    step_timer_pair(machine, 0, prescaler, hblank);
+    if (step_timer_pair(machine, 1, prescaler, false) && (machine->run.io[0x25] & 0x20))
+        timer3_output(machine, !machine->run.timer3_output);
 }
 
 static void step_adc(gs_machine *machine)
@@ -345,12 +347,9 @@ void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
     if (address < sizeof(machine->run.io)) {
         switch (address) {
         case 0x20:
-            if (!(value & 1))
-                machine->run.timer01_count[0] = 0;
-            if (!(value & 2))
-                machine->run.timer01_count[1] = 0;
-            if (!(value & 8))
-                machine->run.timer3_count = 0;
+            for (unsigned timer = 0; timer < 4; ++timer)
+                if (!(value & (1u << timer)))
+                    machine->run.timer_count[timer] = 0;
             break;
         case 0x25:
             switch (value >> 6) {
@@ -369,8 +368,8 @@ void gs_bus_write(gs_machine *machine, uint32_t address, uint8_t value)
         case 0x70:
             value &= machine->run.io[0x70] | 0x7f; /* Pending ADC cannot be set by software. */
             break;
-        case 0x73:
-            value &= machine->run.io[0x73] | 0x77; /* Zero acknowledges a pending timer IRQ. */
+        case 0x73: case 0x74:
+            value &= machine->run.io[address] | 0x77; /* Zero acknowledges a pending timer IRQ. */
             break;
         case 0x91: case 0x92: case 0x93: case 0x94: case 0x95: case 0x96: case 0x97:
             /* The RTC's automatic tick updates these registers directly. */

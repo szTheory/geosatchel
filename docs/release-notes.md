@@ -6,9 +6,10 @@ stable across releases.
 
 ## What's new in this release
 
-- **Your console settings are kept when you quit.** A pending power-on can no
-  longer undo a clean quit, so the console settings are saved and the next
-  launch resumes with them.
+- **A game that waits on timer 2 no longer stalls.** The machine now raises the
+  interrupts of timers 2 and 3, so a game that waits for a voice clip to finish
+  moves on. Save states from an earlier version do not load; cartridge saves and
+  console settings do.
 
 ## Platform limits
 

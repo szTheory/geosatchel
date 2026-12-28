@@ -7,7 +7,7 @@
    flash array. It is the raw in-memory layout, so it loads only into a build
    with the same layout: raise STATE_VERSION when gs_machine.run changes
    meaning without changing size. */
-enum { STATE_VERSION = 1 };
+enum { STATE_VERSION = 2 };
 
 typedef struct {
     uint8_t magic[4];
