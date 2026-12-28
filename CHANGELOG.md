@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.23.1](https://github.com/szTheory/geosatchel/compare/v0.23.0...v0.23.1) (2026-12-28)
+
+
+### Bug Fixes
+
+* raise the timer 2 and 3 interrupts ([726a64a](https://github.com/szTheory/geosatchel/commit/726a64a5ce3d62c2cdda4f990c6507a86782957d))
+* raise the timer 2 and 3 interrupts ([b67450b](https://github.com/szTheory/geosatchel/commit/b67450b72ce8a8686cdb37c662926ff82309df44))
+
 ## [0.23.0](https://github.com/szTheory/geosatchel/compare/v0.22.0...v0.23.0) (2026-12-24)
 
 
