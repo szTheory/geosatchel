@@ -1,30 +1,32 @@
 set(retro_revision ae22debd425c33fe355ac2e51d9a140d7e8b3fa6)
 set(retro_include "${CMAKE_CURRENT_BINARY_DIR}/include")
 file(MAKE_DIRECTORY "${retro_include}")
-set(retro_header "${retro_include}/libretro.h")
-set(retro_sha256 469b0fbe2919ca9f5372b48a94ff8af51f70ee00c364798ec70670ecf6b7f9da)
 # A dropped download must not fail a long run: keep a verified copy, else try
 # three times and verify what arrived.
-set(retro_actual "")
-foreach(attempt RANGE 1 3)
-    if(EXISTS "${retro_header}")
-        file(SHA256 "${retro_header}" retro_actual)
+function(gs_pinned_download url path sha256)
+    set(actual "")
+    foreach(attempt RANGE 1 3)
+        if(EXISTS "${path}")
+            file(SHA256 "${path}" actual)
+        endif()
+        if(actual STREQUAL sha256)
+            return()
+        endif()
+        if(attempt GREATER 1)
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 5)
+        endif()
+        file(DOWNLOAD "${url}" "${path}" STATUS status TLS_VERIFY ON)
+    endforeach()
+    file(SHA256 "${path}" actual)
+    if(NOT actual STREQUAL sha256)
+        message(FATAL_ERROR "${url} did not match its pinned SHA-256: ${status}")
     endif()
-    if(retro_actual STREQUAL retro_sha256)
-        break()
-    endif()
-    if(attempt GREATER 1)
-        execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep 5)
-    endif()
-    file(DOWNLOAD
-        "https://raw.githubusercontent.com/libretro/libretro-common/${retro_revision}/include/libretro.h"
-        "${retro_header}"
-        STATUS retro_status TLS_VERIFY ON)
-endforeach()
-file(SHA256 "${retro_header}" retro_actual)
-if(NOT retro_actual STREQUAL retro_sha256)
-    message(FATAL_ERROR "libretro.h did not match its pinned SHA-256: ${retro_status}")
-endif()
+endfunction()
+
+gs_pinned_download(
+    "https://raw.githubusercontent.com/libretro/libretro-common/${retro_revision}/include/libretro.h"
+    "${retro_include}/libretro.h"
+    469b0fbe2919ca9f5372b48a94ff8af51f70ee00c364798ec70670ecf6b7f9da)
 
 add_library(geosatchel-libretro SHARED core.c)
 set_target_properties(geosatchel-libretro PROPERTIES
@@ -40,12 +42,10 @@ install(FILES "${PROJECT_BINARY_DIR}/adapters/libretro/geosatchel_libretro.info"
 if(UNIX)
     set(digest_revision ee59aae281ff2d21a157c5aa2377197994fec559)
     set(digest_url "https://raw.githubusercontent.com/szTheory/libfuturo/${digest_revision}/src")
-    file(DOWNLOAD "${digest_url}/sha256.c" "${retro_include}/sha256.c"
-        EXPECTED_HASH SHA256=749ea201b205b6084388d5800edc42b00bb844aef4818b77a85d232058ed494f
-        TLS_VERIFY ON)
-    file(DOWNLOAD "${digest_url}/sha256.h" "${retro_include}/sha256.h"
-        EXPECTED_HASH SHA256=dd159a6488d6e5e394f3ecfd0b02e856f49b433845898a8faef6886446f65935
-        TLS_VERIFY ON)
+    gs_pinned_download("${digest_url}/sha256.c" "${retro_include}/sha256.c"
+        749ea201b205b6084388d5800edc42b00bb844aef4818b77a85d232058ed494f)
+    gs_pinned_download("${digest_url}/sha256.h" "${retro_include}/sha256.h"
+        dd159a6488d6e5e394f3ecfd0b02e856f49b433845898a8faef6886446f65935)
     target_sources(geosatchel-libretro PRIVATE save.c "${retro_include}/sha256.c")
     target_compile_definitions(geosatchel-libretro PRIVATE GS_RETRO_PERSISTENCE)
     if(GS_TEST_RESET_MUTATION)
