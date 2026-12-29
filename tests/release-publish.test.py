@@ -33,6 +33,7 @@ ASSETS = [
 ]
 PLATFORM_LIMITS = ["macOS arm64", "flash persistence"]
 NOTES_MARKER = "<!-- geosatchel-release-notes -->"
+TEST_TAG = "v9.9.9"
 README_LINE = ("curl -fsSL https://github.com/szTheory/geosatchel/"
                "releases/latest/download/install.sh | sh")
 README_EXTRACT = (r"^curl -fsSL https://github\.com/szTheory/geosatchel/"
@@ -193,7 +194,7 @@ def compose(source, notes, changelog, marker=NOTES_MARKER):
         script_path.write_text(source, encoding="utf-8")
         return subprocess.run(
             [sys.executable, "-I", str(script_path), str(notes_path),
-             str(body_path), marker],
+             str(body_path), marker, TEST_TAG],
             capture_output=True, text=True)
 
 
@@ -354,6 +355,10 @@ def test_curated_notes_body():
         assert phrase in composed, (
             f"the composed body is missing the limit {phrase!r}")
 
+    assert json.loads(first.stdout)["tag_name"] == TEST_TAG, (
+        "a release PATCH without tag_name renames the draft untagged-<sha>")
+    assert "patched_tag" in patch, "the body patch must re-check the tag"
+
     again = compose(source, notes, composed)
     assert again.returncode == 10, (
         "a second pass over a composed body must be a no-op")
@@ -396,8 +401,9 @@ def test_publish():
     assert "missing" in pre and "::error::" in pre, (
         "the pre-publish limit check must fail with a diagnostic naming what "
         "is missing")
+    assert "draft_tag" in pre, "publish must refuse a draft with another tag"
     publish = step_run(job, "Publish the release")
-    for phrase in ("-F draft=false", "-F prerelease=false",
+    for phrase in ('-f tag_name="$TAG"', "-F draft=false", "-F prerelease=false",
                    "-f make_latest=true", "false false"):
         assert phrase in publish, (
             f"the publish step is missing {phrase!r}")

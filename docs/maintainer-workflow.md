@@ -288,6 +288,13 @@ tag cannot be re-cut at a different commit. If the draft's `sha` predates
 delete-then-new-version recovery applies. Never hand-edit `SHA256SUMS` or
 re-upload an asset outside the train.
 
+GitHub renames a draft to `untagged-<sha>` when a release update omits
+`tag_name`, so every release `PATCH` in the train restates it. This left
+`v0.22.0`, `v0.23.0` and `v0.23.1` under placeholder names. A published release
+is immutable, so that state is repaired by keeping a verified copy of its
+assets, deleting the release (not the version tag) and recreating it with
+`gh release create <tag> --verify-tag`.
+
 ### One-time bootstrap
 
 PR #6 (`chore(main): release 0.20.0`) was merged at `b325242` while
