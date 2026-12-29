@@ -135,8 +135,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
-          # release-please can create the draft before its tag ref is visible,
-          # which leaves the release named "untagged-<sha>" and publishes it
+          # A draft that lost its tag is named "untagged-<sha>" and would publish
           # under a tag nobody can download. Refuse that state here.
           draft_tag=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .tag_name)
           if [ "$draft_tag" != "$TAG" ]; then
@@ -173,6 +172,9 @@ jobs:
           gh release download "$TAG" --dir uploaded
           (cd uploaded && sha256sum -c ../dist/SHA256SUMS)
 
+      # GitHub renames a draft to "untagged-<sha>" when an update omits
+      # tag_name, so every release PATCH restates it.
+      #
       # The published page must state the platform limits that
       # docs/release-notes.md curates, but release-please only writes its
       # generated changelog. Prepend the notes once and keep the changelog
@@ -194,11 +196,11 @@ jobs:
           body_json="$work/body.json"
           gh api "repos/$REPO/releases/$RELEASE_ID" --jq .body > "$body_file"
           status=0
-          python3 -I - "$notes_file" "$body_file" "$marker" > "$body_json" <<'PY' || status=$?
+          python3 -I - "$notes_file" "$body_file" "$marker" "$TAG" > "$body_json" <<'PY' || status=$?
           import json
           import sys
 
-          notes_path, body_path, marker = sys.argv[1:4]
+          notes_path, body_path, marker, tag = sys.argv[1:5]
           with open(notes_path, encoding="utf-8") as handle:
               notes = handle.read().strip("\n")
           with open(body_path, encoding="utf-8") as handle:
@@ -212,7 +214,7 @@ jobs:
           if marker in changelog or changelog.startswith(notes):
               sys.exit(10)
           body = notes + "\n\n" + marker + "\n\n---\n\n" + changelog + "\n"
-          json.dump({"body": body}, sys.stdout)
+          json.dump({"tag_name": tag, "body": body}, sys.stdout)
           PY
           if [ "$status" -eq 10 ]; then
             echo "draft body already carries the curated notes; not prepending a second copy."
@@ -225,6 +227,11 @@ jobs:
           first_change=$(grep -m1 -E '^[*-+] ' "$body_file" || true)
           gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" \
             --input - < "$body_json" > /dev/null
+          patched_tag=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .tag_name)
+          if [ "$patched_tag" != "$TAG" ]; then
+            echo "::error::the body patch retagged the draft '$patched_tag', expected '$TAG'."
+            exit 1
+          fi
           body=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .body)
           for phrase in "macOS arm64" "flash persistence"; do
             if ! printf '%s\n' "$body" | grep -qF "$phrase"; then
@@ -284,6 +291,11 @@ jobs:
         run: |
           state=$(gh api "repos/$REPO/releases/$RELEASE_ID" \
             --jq '"\(.draft) \(.prerelease)"')
+          draft_tag=$(gh api "repos/$REPO/releases/$RELEASE_ID" --jq .tag_name)
+          if [ "$draft_tag" != "$TAG" ]; then
+            echo "::error::draft release $RELEASE_ID is tagged '$draft_tag', expected '$TAG'; refusing to publish."
+            exit 1
+          fi
           if [ "$state" != "true false" ]; then
             echo "::error::release $RELEASE_ID is not a draft with prerelease=false ($state); refusing to publish outside the owner environment gate."
             exit 1
@@ -325,7 +337,7 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           gh api --method PATCH "repos/$REPO/releases/$RELEASE_ID" \
-            -F draft=false -F prerelease=false -f make_latest=true
+            -f tag_name="$TAG" -F draft=false -F prerelease=false -f make_latest=true
           state=$(gh api "repos/$REPO/releases/$RELEASE_ID" \
             --jq '"\(.draft) \(.prerelease)"')
           if [ "$state" != "false false" ]; then
