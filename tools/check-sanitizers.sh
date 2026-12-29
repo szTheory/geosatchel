@@ -9,4 +9,4 @@ trap 'exit 1' HUP INT TERM
 CFLAGS='-fsanitize=address,undefined -fno-sanitize-recover=all' \
     LDFLAGS='-fsanitize=address,undefined' cmake -S "$root" -B "$work" -DGS_BUILD_LIBRETRO=ON
 cmake --build "$work" --parallel
-ctest --test-dir "$work" --output-on-failure --no-tests=error
+ctest --parallel "$(getconf _NPROCESSORS_ONLN)" --test-dir "$work" --output-on-failure --no-tests=error
