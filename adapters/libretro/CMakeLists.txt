@@ -143,6 +143,8 @@ if(BUILD_TESTING AND UNIX)
     gs_c_target(gs-fuzz-test)
     add_dependencies(gs-fuzz-test gs-fixtures)
     add_test(NAME fuzz COMMAND gs-fuzz-test "${fixture_dir}")
+    # Fuzz has a per-case time limit, so it runs alone under parallel ctest.
+    set_tests_properties(fuzz PROPERTIES RUN_SERIAL TRUE)
     add_executable(gs-libretro-save-test "${PROJECT_SOURCE_DIR}/tests/libretro-save.c")
     target_include_directories(gs-libretro-save-test PRIVATE "${retro_include}"
         "${PROJECT_SOURCE_DIR}/include" "${PROJECT_SOURCE_DIR}/sdk/consumer")
@@ -161,6 +163,11 @@ if(BUILD_TESTING AND UNIX)
     add_test(NAME save-restart-32mbit COMMAND Python3::Interpreter
         "${PROJECT_SOURCE_DIR}/tests/save-restart.py" "$<TARGET_FILE:gs-libretro-save-test>"
         "${fixture_dir}" "${progress_32mbit_cart}" 4 0x3fa100)
+endif()
+
+# Start the two slowest tests first so parallel ctest does not end on them.
+if(BUILD_TESTING AND UNIX)
+    set_tests_properties(sweep runahead PROPERTIES COST 1000)
 endif()
 
 if(BUILD_TESTING AND UNIX)
